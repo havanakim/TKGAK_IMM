@@ -28,7 +28,8 @@ internal class InjectionJournalStore(context: Context) :
         error("지원하지 않는 공정일지 DB 버전입니다.")
     }
 
-    data class Entry(val id: Long, val source: String?, val form: JSONObject)
+    /** [owner] is the registrant's 사번; blank when the entry was rebuilt from saved screen state. */
+    data class Entry(val id: Long, val source: String?, val form: JSONObject, val owner: String = "")
 
     fun list(owner: String, date: String, machine: String): List<Entry> {
         val conditions = mutableListOf("owner = ?")
@@ -73,11 +74,11 @@ internal class InjectionJournalStore(context: Context) :
     }
 
     private fun query(where: String, arguments: Array<String>): List<Entry> =
-        readableDatabase.query("journal", arrayOf("id", "source", "form"), where, arguments,
+        readableDatabase.query("journal", arrayOf("id", "source", "form", "owner"), where, arguments,
             null, null, "work_date DESC, id DESC").use { rows ->
             buildList {
                 while (rows.moveToNext()) {
-                    add(Entry(rows.getLong(0), rows.getString(1), JSONObject(rows.getString(2))))
+                    add(Entry(rows.getLong(0), rows.getString(1), JSONObject(rows.getString(2)), rows.getString(3)))
                 }
             }
         }
@@ -93,10 +94,10 @@ internal class InjectionJournalStore(context: Context) :
         if (id != null) {
             check(writableDatabase.update("journal", values, "owner = ? AND id = ?",
                 arrayOf(owner, id.toString())) == 1) { "수정할 일지를 찾을 수 없습니다." }
-            return Entry(id, source, form)
+            return Entry(id, source, form, owner)
         }
         val inserted = writableDatabase.insertWithOnConflict("journal", null, values, SQLiteDatabase.CONFLICT_IGNORE)
-        if (inserted != -1L) return Entry(inserted, source, form)
+        if (inserted != -1L) return Entry(inserted, source, form, owner)
         return checkNotNull(source?.let { fromSource(owner, it) }) { "공정일지를 저장하지 못했습니다." }
     }
 

@@ -266,7 +266,6 @@ class CpvcJournalActivity : AppCompatActivity() {
             it.putBoolean(if (pending) "pendingSelection" else "sourceSelection", true)
         }
         label("작업일 ${day.replace('-', '/')} · 호기 ${machine.ifBlank { "전체" }}")
-        button("추출자료 다시 조회") { captureList(draft, offset, pending) }
         button("작성한 공정일지 조회") { list() }
         runTask({
             val page = CaptureSaveRepository.journalSources(owner, day, machine, offset)
@@ -393,7 +392,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                         paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
                         setOnClickListener { if (!busy) showDetail(detailHost, entry) }
                     }
-                    compactButton("삭제", sheet.cell(row, 1, fill)) { confirmDelete(entry) }
+                    if (canDelete(entry)) compactButton("삭제", sheet.cell(row, 1, fill)) { confirmDelete(entry) }
+                    else sheet.text(row, "—", 1, fill, false)
                 }
                 val current = selected?.let { chosen -> rows.firstOrNull { it.id == chosen.id } ?: chosen }
                 if (current != null) showDetail(detailHost, current)
@@ -405,7 +405,14 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
     }
 
+    /** Only the registrant (the 사번 that saved the journal) may delete it. */
+    private fun canDelete(entry: InjectionJournalStore.Entry) = entry.owner.isNotBlank() && entry.owner == owner
+
     private fun confirmDelete(entry: InjectionJournalStore.Entry) {
+        if (!canDelete(entry)) {
+            status.text = "등록자만 삭제할 수 있습니다."
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("공정일지 삭제")
             .setMessage("선택한 일지를 이 기기에서 삭제하시겠습니까?")
@@ -430,7 +437,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         compactButton("수정", header) { editor(form, entry.id, entry.source) }
-        compactButton("삭제", header) { confirmDelete(entry) }
+        if (canDelete(entry)) compactButton("삭제", header) { confirmDelete(entry) }
         val info = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             host.addView(this, LinearLayout.LayoutParams(-1, -2))
