@@ -261,6 +261,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val day = draft.getString("date")
         val machine = draft.getString("machine")
         show(if (pending) "공정일지 미작성 OCR 자료" else "추출자료 선택")
+        if (pending) titleButton("공정일지 등록") { manualEntry() }
         saveScreen = {
             saveForm(it, draft, null, null)
             it.putBoolean(if (pending) "pendingSelection" else "sourceSelection", true)
@@ -308,7 +309,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             panel.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         compactButton("미작성 OCR 자료", nav) { pendingCaptures() }
-        compactButton("공정 등록", nav) { sourceSelection(today(), machineFilter) }
+        compactButton("공정일지 등록", nav) { manualEntry() }
 
         val filter = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -585,6 +586,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         return headings
     }
 
+    /** Puts a compact button at the right end of the screen title row. */
+    private fun titleButton(title: String, click: () -> Unit) {
+        val heading = panel.getChildAt(0)
+        panel.removeViewAt(0)
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        compactButton(title, row, click)
+        panel.addView(row, 0, LinearLayout.LayoutParams(-1, -2))
+    }
+
     private fun compactButton(title: String, container: LinearLayout, click: () -> Unit) = Button(this).apply {
         text = title
         textSize = 12f
@@ -635,8 +646,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
     }
 
+    /** Blank journal typed in by hand, without an OCR capture behind it. */
+    private fun manualEntry() = editor(JSONObject()
+        .put(MANUAL, true)
+        .put("date", today())
+        .put("time", SimpleDateFormat("HH:mm", Locale.US).format(Date())))
+
     private fun editor(original: JSONObject, id: Long? = null, source: String? = null) {
-        if (id == null && source.isNullOrBlank()) {
+        // A manual (blank) new journal has no capture source, so 호기·작성일·품목 stay editable.
+        val manual = id == null && original.optBoolean(MANUAL)
+        if (id == null && source.isNullOrBlank() && !manual) {
             sourceSelection(original.optString("date").ifBlank(::today), original.optString("machine"))
             return
         }
@@ -688,7 +707,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         var material = measurements.optString("MATERIAL")
         val materialOptions = (listOf("한화", "세끼스이", "가네까", "가오싱") +
             listOf(material).filter(String::isNotBlank)).distinct()
-        val cpvc = original.optString("machine") in MachineNoPicker.numbers
+        val cpvc = manual || original.optString("machine") in MachineNoPicker.numbers
         var catalogItemSelected = original.optBoolean("catalogItemSelected")
         lateinit var machineSelector: Spinner
         fun sheetEdit(cell: LinearLayout, title: String, initial: String, type: Int,
@@ -777,7 +796,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             minHeight = dp(32)
             minimumHeight = dp(32)
             setPadding(dp(4), 0, dp(4), 0)
-            isEnabled = id != null
+            isEnabled = id != null || manual
             setOnClickListener { pickWorkDate(edits.getValue("date")) }
         })
         sheet.text(first, "작성시간 (24h)", 2)
@@ -820,14 +839,14 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         materialButton.setOnClickListener { if (!busy) selectMaterial() }
         if (material.isNotBlank()) materialButton.background = sheet.box(Color.WHITE)
-        if (id == null) {
+        if (id == null && !manual) {
             machineSelector.isEnabled = false
             edits.getValue("date").apply {
                 isFocusable = false
                 isCursorVisible = false
             }
         }
-        if (id == null && cpvc) {
+        if (id == null && cpvc && !manual) {
             for (key in listOf("item", "spec")) edits.getValue(key).apply {
                 isFocusable = false
                 isCursorVisible = false
@@ -866,13 +885,22 @@ class CpvcJournalActivity : AppCompatActivity() {
                     selectItem(items)
                 }
             }
-            if (id == null) edits.getValue("item").apply {
+            if (id == null && !manual) edits.getValue("item").apply {
                 hint = "품목 선택"
                 setOnClickListener { if (!busy) openItems() }
-            } else itemCell.addView(Button(this).apply {
-                text = "품목 선택"
-                setOnClickListener { if (!busy) openItems() }
-            })
+            } else {
+                // Keep the row height: the catalog button sits beside the typed 품목, not under it.
+                val itemInput = edits.getValue("item")
+                itemCell.removeView(itemInput)
+                val itemLine = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    itemCell.addView(this, LinearLayout.LayoutParams(-1, -2))
+                }
+                itemLine.addView(itemInput, LinearLayout.LayoutParams(0, -2, 1f))
+                compactButton("품목 선택", itemLine) { openItems() }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(4) }
+                }
+            }
         }
         val labels = original.optJSONObject("labels") ?: JSONObject()
         // Source photo and extracted-value buttons share one compact row under the form.
@@ -1062,13 +1090,13 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (busy) return@setOnClickListener
             val result = currentForm()
             val invalid = when {
-                id == null && listOf("date", "machine", "round").any { result.optString(it) != original.optString(it) } ->
+                id == null && !manual && listOf("date", "machine", "round").any { result.optString(it) != original.optString(it) } ->
                     "작업일·호기·차수를 바꾸려면 해당 조건의 추출자료를 선택하세요."
                 !validDate(result.optString("date")) -> "작성일을 YYYY/MM/DD 형식으로 입력하세요."
                 !Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(result.optString("time")) -> "작성시간을 HH:mm 형식으로 입력하세요."
                 result.optString("machine") !in machines || result.optString("shift").isBlank() -> "호기와 근무조를 선택하세요."
                 id == null && result.optString("registrationType").isBlank() -> "등록분류를 선택하세요."
-                id == null && cpvc && !catalogItemSelected -> "품목 선택을 눌러 품목·상세품목·규격을 선택하세요."
+                id == null && cpvc && !manual && !catalogItemSelected -> "품목 선택을 눌러 품목·상세품목·규격을 선택하세요."
                 result.optString("item").isBlank() || result.optString("spec").isBlank() -> "품목과 규격을 입력하세요."
                 id == null && material.isBlank() -> "시간 표 오른쪽의 원료명을 선택하세요."
                 listOf("round", "cavity").any { key -> result.optString(key).let { it.isNotEmpty() && (it.toIntOrNull() ?: 0) <= 0 } } ->
@@ -1091,7 +1119,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             runTask({
-                if (id == null) {
+                if (id == null && !manual) {
                     val pair = CaptureSaveRepository.journalSourcePair(owner, original.getString("requestId"))
                     check(pair != null && hasRequiredPair(pair) &&
                         pair.injection.payload().optString(CaptureOriginals.KEY) == original.optString(CaptureOriginals.KEY) &&
@@ -1234,6 +1262,8 @@ class CpvcJournalActivity : AppCompatActivity() {
     companion object {
         /** Main-menu `screenType` that opens the 조회 screen instead of pending OCR captures. */
         const val SCREEN_LIST = "journalList"
+        /** Form flag for a journal started blank by hand instead of from an OCR capture. */
+        private const val MANUAL = "manual"
         private fun shiftLabel(value: String) = if (value in listOf("1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
