@@ -29,18 +29,6 @@ class MainActivity : AppCompatActivity() {
                 putExtra("screenType", screenType)
             })
         }
-        binding.btnPbInjection.setOnClickListener {
-            open(Cp14Activity::class.java, screenType = Cp14TableReader.PB_INJECTION)
-        }
-        binding.btnPbMetering.setOnClickListener {
-            open(Cp14Activity::class.java, screenType = Cp14TableReader.PB_METERING)
-        }
-        binding.btnPbInjectionHistory.setOnClickListener {
-            open(Cp14HistoryActivity::class.java, true, Cp14TableReader.PB_INJECTION)
-        }
-        binding.btnPbMeteringHistory.setOnClickListener {
-            open(Cp14HistoryActivity::class.java, true, Cp14TableReader.PB_METERING)
-        }
         binding.btnCpvcJournal.setOnClickListener {
             open(CpvcJournalActivity::class.java, screenType = CpvcJournalActivity.SCREEN_ENTRY)
         }

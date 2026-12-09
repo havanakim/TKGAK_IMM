@@ -65,116 +65,109 @@
                 </LinearLayout>
 
             </com.google.android.material.card.MaterialCardView>
-            <LinearLayout style="@style/ImmMenuSections">
-                <LinearLayout
-                    style="@style/ImmMenuSection"
-                    android:orientation="vertical">
-                    <TextView
-                        android:id="@+id/menuRegisterTitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
-                        android:text="등록"
-                        android:textColor="?attr/colorOnBackground"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="horizontal">
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPbInjection"
-                        style="@style/PDAButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="8dp"
-                        app:backgroundTint="@color/pb_brown"
-                        android:text="PB사출/보합(m)"
-                        android:textAllCaps="false" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPbMetering"
-                        style="@style/PDAButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
-                        app:backgroundTint="@color/pb_brown_dark"
-                        android:text="PB계량/배압(m)"
-                        android:textAllCaps="false" />
-                </LinearLayout>
-                </LinearLayout>
+            <!-- 사출기 공정일지: 등록 / 조회 두 메뉴 -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32dp"
+                android:layout_marginStart="4dp"
+                android:text="사출기 공정일지"
+                android:textColor="?attr/colorOnBackground"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
-                <LinearLayout
-                    style="@style/ImmMenuSection"
-                    android:orientation="vertical">
-                    <TextView
-                        android:id="@+id/menuHistoryTitle"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/btnCpvcJournal"
+                    android:layout_width="0dp"
+                    android:layout_height="220dp"
+                    android:layout_marginEnd="16dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:contentDescription="사출기 공정일지 등록"
+                    app:cardBackgroundColor="@color/cadetblue"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="6dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
-                        android:text="조회"
-                        android:textColor="?attr/colorOnBackground"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="horizontal">
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPbInjectionHistory"
-                        style="@style/PDAButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="8dp"
-                        app:backgroundTint="@color/pb_brown"
-                        android:text="PB 사출/보합"
-                        android:textAllCaps="false" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPbMeteringHistory"
-                        style="@style/PDAButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
-                        app:backgroundTint="@color/pb_brown_dark"
-                        android:text="PB 계량/배압"
-                        android:textAllCaps="false" />
-                </LinearLayout>
-                </LinearLayout>
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="20dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="공정일지 등록"
+                            android:textColor="@color/white"
+                            android:textSize="34sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center"
+                            android:text="새 공정일지 작성 · HMI 추출"
+                            android:textColor="#E6FFFFFF"
+                            android:textSize="17sp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/btnCpvcJournalList"
+                    android:layout_width="0dp"
+                    android:layout_height="220dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:contentDescription="사출기 공정일지 조회"
+                    app:cardBackgroundColor="#0F766E"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="6dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="20dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="공정일지 조회"
+                            android:textColor="@color/white"
+                            android:textSize="34sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center"
+                            android:text="작성한 공정일지 · 미작성 OCR 자료"
+                            android:textColor="#E6FFFFFF"
+                            android:textSize="17sp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
             <View
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:minHeight="16dp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCpvcJournal"
-                    style="@style/PDAButtonStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="60dp"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:text="사출기 공정일지 등록"
-                    android:textAllCaps="false" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCpvcJournalList"
-                    style="@style/PDAButtonStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="60dp"
-                    android:layout_weight="1"
-                    android:text="사출기 공정일지 조회"
-                    android:textAllCaps="false" />
-            </LinearLayout>
+                android:minHeight="32dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnLogout"
