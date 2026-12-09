@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="purple_200">#FFBB86FC</color>
+    <color name="purple_500">#FF6200EE</color>
+    <color name="purple_700">#FF3700B3</color>
+    <color name="teal_100">#99D9D3</color>
+    <color name="teal_200">#FF03DAC5</color>
+    <color name="teal_400">#03B6A5</color>
+    <color name="teal_700">#FF018786</color>
+    <color name="tkg_green">#1ca4a0</color>
+    <color name="lightseagreen">#20b2aa</color>
+    <color name="cadetblue">#5f9ea0</color>
+    <color name="darkcyan">#008b8b</color>
+    <color name="lemonchiffon">#fffacd</color>
+    <color name="lightyellow">#ffffe0</color>
+    <color name="lightgrey">#d3d3d3</color>
+    <color name="darkgray">#a9a9a9</color>
+    <color name="darknavy">#000435</color>
+    <color name="lightcyan">#e0ffff</color>
+    <color name="olive">#808000</color>
+    <color name="darkkhaki">#bdb76b</color>
+    <color name="Khaki">#f0e68c</color>
+    <color name="PaleGoldenrod">#bdb76b</color>
+    <color name="powderblue">#B0E0E6</color>
+    <color name="snow">#FFFAFA</color>
+    <color name="gainsboro">#DCDCDC</color>
+    <!-- ListView에서 사용할 색상 추가 -->
+    <color name="selected_color">#E0E0E0</color> <!-- 선택되었을 때 (연한 회색) -->
+    <color name="pressed_color">#BDBDBD</color>  <!-- 손가락으로 누르고 있을 때 (조금 더 진한 회색) -->
+    <color name="Azure">#F0FFFF</color>
+    <!-- 모노 메뉴 버튼 (사출/보압(mono), 계량/배압(m)) -->
+    <color name="mono_gray">#6B7280</color>
+    <color name="mono_gray_dark">#4B5563</color>
+    <!-- PB 메뉴 버튼 (PB 사출/보합, PB 계량/배압) -->
+    <color name="pb_brown">#8A5A2B</color>
+    <color name="pb_brown_dark">#6B4421</color>
+</resources>

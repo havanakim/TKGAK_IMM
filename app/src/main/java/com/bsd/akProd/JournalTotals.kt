@@ -1,0 +1,48 @@
+package com.bsd.akProd
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+/**
+ * Weight and C/T figures derived from a CPVC journal, shared by the entry form and the read-only view.
+ * [amount] returns the value of a form key in kilograms (shot/product) or as entered (everything else).
+ */
+internal class JournalTotals(private val amount: (String) -> BigDecimal?) {
+    private fun positive(key: String) = amount(key)?.takeIf { it >= BigDecimal.ZERO }
+
+    val cavity = positive("cavity")?.takeIf { it > BigDecimal.ZERO }
+    val shot = positive("shot")
+    val product = positive("product")
+    val standard = positive("standardWeight")
+    val insert = cavity?.let { positive("insertUnitWeight")?.multiply(it) }
+    val runner = if (shot != null && product != null && shot >= product) shot - product else null
+    private val net = if (shot != null && insert != null && shot >= insert) shot - insert else null
+    val perUnit = if (net != null && cavity != null) net.divide(cavity, 10, RoundingMode.HALF_UP) else null
+    val difference = if (perUnit != null && standard != null) perUnit - standard else null
+    val change = if (difference != null && standard != null && standard > BigDecimal.ZERO) {
+        (difference * BigDecimal(100)).divide(standard, 2, RoundingMode.HALF_UP)
+    } else null
+    val ct: BigDecimal? = run {
+        val cycle = positive("cycle")
+        if (cycle == null || cavity == null) null
+        else (cycle + (positive("ROBOT_DWELL") ?: BigDecimal.ZERO)).divide(cavity, 2, RoundingMode.HALF_UP)
+    }
+
+    /** Display text for a weight-table key, as the AKEP form shows it. */
+    fun text(key: String): String = when (key) {
+        "shot" -> display(shot)
+        "product" -> display(product)
+        "standardWeight" -> display(standard)
+        "insertShot" -> display(insert)
+        "runner" -> display(runner)
+        "actualWeight" -> display(perUnit)
+        "difference" -> display(difference)
+        "change" -> display(change, 2)
+        else -> "—"
+    }
+
+    companion object {
+        fun display(value: BigDecimal?, scale: Int = 4): String =
+            value?.setScale(scale, RoundingMode.HALF_UP)?.toPlainString() ?: "—"
+    }
+}

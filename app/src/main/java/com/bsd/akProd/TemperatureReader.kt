@@ -1,0 +1,66 @@
+package com.bsd.akProd
+
+import kotlin.math.abs
+
+/**
+ * HYUNDAI 온도 설정 screen: heater headers NH, H4, H3, H2, H1 over 경보 상태 (OK / —), 현재 온도, 설정 온도 rows.
+ * The 현재 온도 of each heater is the first number under its header (the 경보 상태 row holds no number); the five
+ * readings must lie on one row. These fill the PB journal's 사출부 온도 fields (NH, H4~H1).
+ */
+object TemperatureReader {
+    val keys = listOf("NH", "H4", "H3", "H2", "H1")
+
+    private fun code(text: String): String? {
+        val t = text.uppercase().replace(Regex("[\\s:.]"), "")
+            .replace(Regex("^N[HN]$"), "NH").replace(Regex("^[HN]([1-4])$"), "H$1").replace(Regex("^H[Il|]$"), "H1")
+        return t.takeIf { it in keys }
+    }
+
+    /** The heater headers found on one row (at least three of the five), left to right; empty when this is no such screen. */
+    fun headers(words: List<Cp14TableReader.Word>): Map<String, Cp14TableReader.Word> {
+        val found = linkedMapOf<String, Cp14TableReader.Word>()
+        words.forEach { w -> code(w.text)?.let { c -> if (c !in found) found[c] = w.copy(text = c) } }
+        if (found.size < 3) return emptyMap()
+        // One row, in screen order NH, H4 … H1 left to right.
+        val rowY = found.values.map { it.y }.sorted()[found.size / 2]
+        val row = found.filterValues { abs(it.y - rowY) < it.height * 1.2f }
+        if (row.size < 3) return emptyMap()
+        val ordered = keys.filter { it in row }
+        if (ordered.zipWithNext().any { (a, b) -> row.getValue(a).x >= row.getValue(b).x }) return emptyMap()
+        // The five heater columns are evenly spaced: a header OCR missed (H3 on PBI-IMM-02) is placed on the line
+        // through the found ones (x against column index), at their height and size.
+        val index = row.keys.map { keys.indexOf(it).toFloat() }
+        val xs = row.values.map { it.x }
+        val mi = index.average().toFloat(); val mx = xs.average().toFloat()
+        val slope = index.zip(xs).sumOf { (i, x) -> ((i - mi) * (x - mx)).toDouble() } /
+            index.sumOf { ((it - mi) * (it - mi)).toDouble() }
+        val halfW = row.values.map { (it.right - it.left) / 2 }.average().toFloat()
+        val top = row.values.map { it.top }.average().toFloat(); val bottom = row.values.map { it.bottom }.average().toFloat()
+        val complete = linkedMapOf<String, Cp14TableReader.Word>()
+        keys.forEachIndexed { i, key ->
+            complete[key] = row[key] ?: (mx + (slope * (i - mi)).toFloat()).let { x -> Cp14TableReader.Word(key, x - halfW, top, x + halfW, bottom) }
+        }
+        return complete
+    }
+
+    /** 현재 온도 per heater found, e.g. {NH=194, H4=159, …}; empty when the headers or a single value row are not found. */
+    fun read(words: List<Cp14TableReader.Word>): Map<String, String> =
+        readWords(words).mapNotNull { (key, w) -> Cp14TableReader.number(OcrNumericGlyphs.canonical(w.text))?.let { key to it } }.toMap()
+
+    /** The 현재 온도 word under each heater header found (as read, with its box). */
+    fun readWords(words: List<Cp14TableReader.Word>): Map<String, Cp14TableReader.Word> {
+        val headers = headers(words)
+        if (headers.isEmpty()) return emptyMap()
+        val sorted = headers.values.sortedBy { it.x }
+        val pitch = sorted.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
+        val numbers = words.filter { it.text.trim().matches(Regex("[0-9OoBSIl|]{2,4}")) }
+        val firstBelow = headers.mapValues { (_, h) ->
+            numbers.filter { abs(it.x - h.x) < pitch * .45f && it.top > h.bottom && it.y < h.y + pitch * 3f }
+                .minByOrNull { it.y }
+        }.filterValues { it != null }.mapValues { it.value!! }
+        if (firstBelow.size < 3) return emptyMap()
+        // The 현재 온도 row: all first numbers on one line (a missing header's column is simply not read).
+        val rowY = firstBelow.values.map { it.y }.sorted()[firstBelow.size / 2]
+        return firstBelow.filterValues { abs(it.y - rowY) < it.height * .8f && Cp14TableReader.number(OcrNumericGlyphs.canonical(it.text)) != null }
+    }
+}

@@ -1,0 +1,43 @@
+package com.bsd.akProd
+
+import android.content.res.AssetManager
+import java.math.BigDecimal
+
+internal object JournalItemCatalog {
+    data class Item(
+        val category: String, val detail: String, val spec: String, val cavity: String,
+        val standardCt: BigDecimal?, val standardWeight: BigDecimal, val insertWeight: BigDecimal
+    )
+
+    fun load(assets: AssetManager): List<Item> {
+        val standards = assets.open("cpvc-item-specs.tsv").bufferedReader(Charsets.UTF_8).useLines { rows ->
+            rows.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }
+                .filter { it.size >= 6 }.associateBy { it[0].trim() to it[1].trim() }
+        }
+        return DBHelper.getConnection().use { connection ->
+            connection.prepareStatement("""
+                SELECT DISTINCT LTRIM(RTRIM(Category1)) AS category,
+                       LTRIM(RTRIM(Category2)) AS detail, LTRIM(RTRIM(Spec)) AS spec
+                FROM dbo.TB_ITEM_MST
+                WHERE IsActive = 1 AND Category1 IS NOT NULL AND Category2 IS NOT NULL AND Spec IS NOT NULL
+                ORDER BY category, detail, spec
+            """.trimIndent()).use { statement ->
+                statement.queryTimeout = 15
+                statement.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) {
+                            val category = rows.getString(1)
+                            val detail = rows.getString(2)
+                            val spec = rows.getString(3)
+                            val standard = standards[detail to spec] ?: continue
+                            if (category.isBlank()) continue
+                            add(Item(category, detail, spec, standard[2], standard[3].toBigDecimalOrNull(),
+                                standard[4].toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                                standard[5].toBigDecimalOrNull() ?: BigDecimal.ZERO))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
