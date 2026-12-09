@@ -52,6 +52,13 @@ class CpvcJournalActivity : AppCompatActivity() {
     private var listJob: Job? = null
     private var previousJob: Job? = null
     private var saveScreen: (Bundle) -> Unit = {}
+    private var refreshOnReturn = false
+    // CP capture screens opened from here; a saved capture comes back as its REQUEST_ID.
+    private val captureLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        result.data?.getStringExtra(CAPTURE_REQUEST_ID)?.takeIf { result.resultCode == RESULT_OK }?.let(::showCapture)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +87,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             importCapture()
         } else if (intent.getStringExtra("screenType") == SCREEN_LIST) {
             list()
+        } else if (intent.getStringExtra("screenType") == SCREEN_ENTRY) {
+            manualEntry()
         } else {
             pendingCaptures()
         }
@@ -114,10 +123,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
     }
 
-    private fun pairedDraft(pair: CaptureSaveRepository.JournalSourcePair): JSONObject {
-        val first = pair.injection.payload()
-        val second = pair.metering.payload()
-        val time = first.optString("CAPTURED_AT")
+    private fun pairedDraft(pair: CaptureSaveRepository.JournalSourcePair): JSONObject =
+        captureDraft(pair.injection, pair.metering)
+
+    /** Journal draft from a capture row; either screen may be missing when only one has been saved yet. */
+    private fun captureDraft(injection: CaptureSaveRepository.JournalSource?,
+                             metering: CaptureSaveRepository.JournalSource?): JSONObject {
+        val first = injection?.payload()
+        val second = metering?.payload()
+        val lead = requireNotNull(first ?: second) { "추출자료가 없습니다." }
+        val time = lead.optString("CAPTURED_AT")
         val measurements = JSONObject()
         val labels = JSONObject()
         val textFields = JSONObject()
@@ -125,11 +140,11 @@ class CpvcJournalActivity : AppCompatActivity() {
         val draft = JSONObject()
             .put("date", time.take(10))
             .put("time", time.drop(11).take(5))
-            .put("machine", first.optString("MACHINE"))
-            .put("round", first.optString("ROUND"))
-            .put("requestId", pair.injection.id)
-            .put(CaptureOriginals.KEY, first.optString(CaptureOriginals.KEY))
-            .put(meteringImageKey, second.optString(CaptureOriginals.KEY))
+            .put("machine", lead.optString("MACHINE"))
+            .put("round", lead.optString("ROUND"))
+            .put("requestId", (injection ?: metering)!!.id)
+            .put(CaptureOriginals.KEY, first?.optString(CaptureOriginals.KEY).orEmpty())
+            .put(meteringImageKey, second?.optString(CaptureOriginals.KEY).orEmpty())
             .put("measurements", measurements)
             .put("labels", labels)
             .put("textFields", textFields)
@@ -139,6 +154,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             "CYCLE_TIME" to "cycle", "SHOT_WEIGHT" to "shot", "PRODUCT_WEIGHT" to "product", "NOTE" to "remarks")
         var count = 0
         for ((index, payload) in listOf(first, second).withIndex()) {
+            if (payload == null) continue
             val color = payload.optString("HMI") == CaptureSaveRepository.HMI_COLOR
             val page = payload.optString("SCREEN_TYPE").ifBlank {
                 if (color) Cp3TableReader.INJECTION else Cp14TableReader.LEGACY
@@ -182,6 +198,65 @@ class CpvcJournalActivity : AppCompatActivity() {
         return draft
     }
 
+    /**
+     * A CP capture saved from the HMI button came back: when the 공정일지 form is open, its extracted values are
+     * merged into the form, which is drawn again. Other screens refresh themselves (see onRestart).
+     */
+    private fun showCapture(requestId: String) {
+        val state = Bundle().also(saveScreen)
+        val saved = state.getString("form") ?: return
+        if (listOf("pendingSelection", "sourceSelection", "detail").any(state::getBoolean)) return
+        val id = state.getLong("id").takeIf { it > 0 }
+        val form = JSONObject(saved)
+        runTask({ checkNotNull(CaptureSaveRepository.journalCandidate(requestId)) { "저장한 추출자료를 찾을 수 없습니다." } }) { row ->
+            val capture = captureDraft(row.injection, row.metering)
+            val machine = form.optString("machine")
+            if (machine.isNotBlank() && capture.optString("machine").let { it.isNotBlank() && it != machine }) {
+                status.text = "추출자료 호기(${capture.optString("machine")})가 일지 호기($machine)와 달라 반영하지 않았습니다."
+                return@runTask
+            }
+            val source = state.getString("source")?.takeIf(String::isNotBlank)
+                ?: if (id == null) "$requestId:paired" else null
+            editor(mergeCapture(form, capture), id, source)
+            status.text = "HMI 추출자료 ${requestId}번 값을 반영했습니다."
+        }
+    }
+
+    /**
+     * [form] with the values of [capture]: extracted measurements and HMI fields replace what is there (they are
+     * orange again, no longer "typed"); 품목·규격·캐비티·특이사항 are only filled when empty. 작성일·호기 stay.
+     */
+    private fun mergeCapture(form: JSONObject, capture: JSONObject): JSONObject {
+        val merged = JSONObject(form.toString())
+        fun objectOf(name: String) = merged.optJSONObject(name) ?: JSONObject().also { merged.put(name, it) }
+        fun keysOf(array: JSONArray?) = array?.let { (0 until it.length()).map(it::optString) }.orEmpty()
+        val typed = keysOf(merged.optJSONArray("typedFields")).toMutableSet()
+        for (name in listOf("measurements", "labels", "textFields")) {
+            val into = objectOf(name)
+            val from = capture.optJSONObject(name) ?: continue
+            for (key in from.keys()) {
+                into.put(key, from.get(key))
+                if (name == "measurements") typed -= key
+            }
+        }
+        for (name in listOf("injectionFields", "meteringFields")) {
+            val fields = capture.optJSONArray(name) ?: continue
+            if (fields.length() == 0) continue
+            merged.put(name, fields)
+            for (key in keysOf(fields)) {
+                typed -= key
+                if (capture.has(key)) merged.put(key, capture.get(key))
+            }
+        }
+        for (key in listOf("item", "spec", "cavity", "cycle", "shot", "product", "remarks")) {
+            if (merged.optString(key).isBlank() && capture.optString(key).isNotBlank()) merged.put(key, capture.get(key))
+        }
+        for (key in listOf("requestId", "round", "sourceMeasurementCount", CaptureOriginals.KEY, meteringImageKey)) {
+            if (capture.optString(key).isNotBlank()) merged.put(key, capture.get(key))
+        }
+        return merged.put("typedFields", JSONArray(typed.sorted()))
+    }
+
     private fun sourceProblem(injection: CaptureSaveRepository.JournalSource?,
                               metering: CaptureSaveRepository.JournalSource?): String? {
         val parts = listOf("사출·보압" to injection, "계량·흘림방지" to metering)
@@ -198,7 +273,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (values.keys().asSequence().none { key ->
                     !values.isNull(key) && values.optString(key).toBigDecimalOrNull() != null
                 }) issues += "$name 추출값 없음"
-            if (!CaptureOriginals.hasImages(filesDir, payload)) issues += "$name 원본 사진이 이 기기에 없음"
+            if (!CaptureOriginals.hasImages(filesDir, payload)) issues += "$name 원본 사진 없음(기기·DB)"
         }
         if (types.size > 1) issues += "두 화면의 HMI 종류가 다름"
         return issues.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -255,21 +330,60 @@ class CpvcJournalActivity : AppCompatActivity() {
         button("공정일지 목록") { list() }
     }
 
-    private fun pendingCaptures() = captureList(JSONObject().put("date", today()).put("machine", ""), pending = true)
+    /** Pending OCR captures, by default from the day before today through today. */
+    private fun pendingCaptures() = captureList(
+        JSONObject().put("date", daysFromToday(-1)).put("dateTo", today()).put("machine", ""), pending = true)
 
     private fun captureList(draft: JSONObject, offset: Int = 0, pending: Boolean = false) {
         val day = draft.getString("date")
+        val dayTo = draft.optString("dateTo").ifBlank { day }
         val machine = draft.getString("machine")
         show(if (pending) "공정일지 미작성 OCR 자료" else "추출자료 선택")
-        if (pending) titleButton("공정일지 등록") { manualEntry() }
+        if (pending) {
+            titleButton("HMI 데이타 추출") { hmiMenu(history = false) }
+            titleButton("HMI 추출 조회") { hmiMenu(history = true) }
+            titleButton("공정일지 등록") { manualEntry() }
+        }
         saveScreen = {
             saveForm(it, draft, null, null)
             it.putBoolean(if (pending) "pendingSelection" else "sourceSelection", true)
         }
-        label("작업일 ${day.replace('-', '/')} · 호기 ${machine.ifBlank { "전체" }}")
+        if (pending) {
+            val filter = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFF6F9FC.toInt())
+                    setStroke(dp(1), 0xFFBAC8D5.toInt())
+                }
+                panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(8) })
+            }
+            fun dateField(value: String) = EditText(this).apply {
+                setText(value.replace('-', '/'))
+                textSize = 14f
+                isSingleLine = true
+                filter.addView(this, LinearLayout.LayoutParams(dp(150), -2))
+            }
+            label("조회일자", filter).apply { textSize = 13f; setPadding(dp(8), 0, dp(6), 0) }
+            val from = dateField(day)
+            compactButton("달력", filter) { pickWorkDate(from) }
+            label("~", filter).apply { textSize = 14f; setPadding(dp(10), 0, dp(10), 0) }
+            val to = dateField(dayTo)
+            compactButton("달력", filter) { pickWorkDate(to) }
+            compactButton("조회", filter) {
+                val start = from.text.toString().trim().replace('/', '-')
+                val end = to.text.toString().trim().replace('/', '-')
+                when {
+                    !validDate(start) || !validDate(end) -> status.text = "조회일자를 YYYY/MM/DD 형식으로 입력하세요."
+                    start > end -> status.text = "조회 시작일이 종료일보다 늦습니다."
+                    else -> captureList(JSONObject(draft.toString()).put("date", start).put("dateTo", end), 0, true)
+                }
+            }
+            if (machine.isNotBlank()) label("호기 $machine")
+        } else label("작업일 ${day.replace('-', '/')} · 호기 ${machine.ifBlank { "전체" }}")
         button("작성한 공정일지 조회") { list() }
         runTask({
-            val page = CaptureSaveRepository.journalSources(owner, day, machine, offset)
+            val page = CaptureSaveRepository.journalSources(owner, day, dayTo, machine, offset)
             val registered = store.registeredCaptureIds(owner)
             page.sources.filterNot { it.id in registered }.map { it to sourceProblem(it.injection, it.metering) } to page.hasMore
         }) { (sources, hasMore) ->
@@ -372,7 +486,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val sheet = JournalEntrySheet(this@CpvcJournalActivity, listHost)
                 val head = sheet.row()
                 for ((title, span) in listOf("작업일" to 2, "측정시간" to 1, "호기" to 1, "근무조" to 1,
-                        "품목" to 7, "등록자" to 2, "상세" to 1, "삭제" to 1)) sheet.text(head, title, span)
+                        "품목" to 5, "등록자" to 2, "사출·보압\n원본" to 1, "계량·흘림방지\n원본" to 1,
+                        "상세" to 1, "삭제" to 1)) sheet.text(head, title, span)
                 if (rows.isEmpty()) {
                     sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 16, Color.WHITE, false)
                 }
@@ -385,9 +500,19 @@ class CpvcJournalActivity : AppCompatActivity() {
                     sheet.text(row, form.optString("machine"), 1, fill, false)
                     sheet.text(row, shiftLabel(form.optString("shift")), 1, fill, false)
                     sheet.text(row, listOf(form.optString("item"), form.optString("spec"))
-                        .filter(String::isNotBlank).joinToString(" / "), 7, fill, false).gravity =
+                        .filter(String::isNotBlank).joinToString(" / "), 5, fill, false).gravity =
                         Gravity.CENTER_VERTICAL or Gravity.START
                     sheet.text(row, form.optString("writerName").ifBlank { owner }, 2, fill, false)
+                    // Original photos: the injection capture lives on the form, metering under its own key.
+                    val metering = form.optString(meteringImageKey)
+                    for (photos in listOf(form, metering.takeIf(String::isNotBlank)
+                            ?.let { JSONObject().put(CaptureOriginals.KEY, it) })) {
+                        val cell = sheet.cell(row, 1, fill)
+                        if (photos != null) CaptureOriginals.showIfAvailable(this@CpvcJournalActivity, photos) { _, open ->
+                            compactButton("보기", cell, open)
+                        }
+                        if (cell.childCount == 0) label("—", cell).apply { textSize = 12f; gravity = Gravity.CENTER }
+                    }
                     sheet.text(row, "상세", 1, fill, false).apply {
                         setTextColor(0xFF1565C0.toInt())
                         paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
@@ -457,7 +582,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val labels = form.optJSONObject("labels") ?: JSONObject()
         fun value(key: String) = form.optString(key).ifBlank { measurements.optString(key) }
         fun show(row: LinearLayout, text: String, span: Int = 1, fill: Int = Color.WHITE) =
-            sheet.text(row, text.ifBlank { "—" }, span, fill, false)
+            sheet.text(row, text.ifBlank { "—" }, span, fill, bold = text.isNotBlank())
         val previous = linkedMapOf<String, TextView>()
         val placed = mutableSetOf<String>()
 
@@ -587,13 +712,58 @@ class CpvcJournalActivity : AppCompatActivity() {
     }
 
     /** Puts a compact button at the right end of the screen title row. */
+    /**
+     * The CP HMI capture menus (moved here from the main menu; PB stays there): registration when [history] is
+     * false, otherwise their saved-data lists. Coming back refreshes the pending list.
+     */
+    private fun hmiMenu(history: Boolean, machine: String = "") {
+        val menus = listOf(
+            Triple("CP사출/보합(c)", if (history) Cp3HistoryActivity::class.java else Cp3Activity::class.java, ""),
+            Triple("CP계량/흘림방지(c)",
+                if (history) Cp3HistoryActivity::class.java else ColoredMeteringActivity::class.java,
+                if (history) Cp3TableReader.METERING else ""),
+            Triple("CP사출/보합(m)", if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java, ""),
+            Triple("CP계량/배압(m)", if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java,
+                Cp14TableReader.METERING)
+        )
+        AlertDialog.Builder(this).setTitle(if (history) "HMI 추출 조회" else "HMI 데이타 추출")
+            .setItems(menus.map { it.first }.toTypedArray()) { _, index ->
+                val (_, target, screenType) = menus[index]
+                refreshOnReturn = true
+                captureLauncher.launch(Intent(this, target).apply {
+                    putExtra("empNo", owner)
+                    putExtra("empName", intent.getStringExtra("empName").orEmpty())
+                    putExtra("fromMenu", history)
+                    putExtra(FROM_JOURNAL, true)
+                    if (machine.isNotBlank()) putExtra(MACHINE_NO, machine)
+                    putExtra("screenType", screenType)
+                })
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        if (refreshOnReturn) {
+            refreshOnReturn = false
+            val state = Bundle().also(saveScreen)
+            if (state.getBoolean("pendingSelection")) state.getString("form")?.let { captureList(JSONObject(it), pending = true) }
+        }
+    }
+
+    /** Adds a small button at the right of the screen title; later calls add to the same row. */
     private fun titleButton(title: String, click: () -> Unit) {
-        val heading = panel.getChildAt(0)
-        panel.removeViewAt(0)
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        val row = (panel.getChildAt(0) as? LinearLayout)?.takeIf { it.tag == "titleRow" } ?: run {
+            val heading = panel.getChildAt(0)
+            panel.removeViewAt(0)
+            LinearLayout(this).apply {
+                tag = "titleRow"
+                gravity = Gravity.CENTER_VERTICAL
+                addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+                panel.addView(this, 0, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
         compactButton(title, row, click)
-        panel.addView(row, 0, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun compactButton(title: String, container: LinearLayout, click: () -> Unit) = Button(this).apply {
@@ -692,7 +862,6 @@ class CpvcJournalActivity : AppCompatActivity() {
                 }.show()
         }
         val saveButton = action("저장") {}
-        val viewMeasurements = action("실측값 보기") {}
         val legend = LinearLayout(this).apply { panel.addView(this, LinearLayout.LayoutParams(-1, -2)) }
         val detailTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(detailTable, LinearLayout.LayoutParams(-1, -2))
@@ -710,7 +879,15 @@ class CpvcJournalActivity : AppCompatActivity() {
         val cpvc = manual || original.optString("machine") in MachineNoPicker.numbers
         var catalogItemSelected = original.optBoolean("catalogItemSelected")
         lateinit var machineSelector: Spinner
-        fun sheetEdit(cell: LinearLayout, title: String, initial: String, type: Int,
+        // Font colors: values taken from the HMI capture are orange until changed; values typed by keyboard are
+        // green and stay so after saving ("typedFields"); values filled by a lookup (품목 선택) keep the normal ink.
+        val hmiKeys = listOf("injectionFields", "meteringFields").flatMap { name ->
+            original.optJSONArray(name)?.let { array -> (0 until array.length()).map(array::optString) }.orEmpty()
+        }.toSet()
+        val typedKeys = original.optJSONArray("typedFields")
+            ?.let { array -> (0 until array.length()).map(array::optString) }.orEmpty().toMutableSet()
+        var filling = false
+        fun sheetEdit(cell: LinearLayout, key: String, title: String, initial: String, type: Int,
                       filled: Int = Color.WHITE) = EditText(this).apply {
             this.id = View.generateViewId()
             contentDescription = title
@@ -719,14 +896,26 @@ class CpvcJournalActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             minHeight = dp(32)
             setPadding(dp(2), dp(3), dp(2), dp(3))
-            setTextColor(JournalEntrySheet.ink)
+            setTypeface(typeface, Typeface.BOLD)
             setSingleLine(type and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0)
-            fun mark() { background = sheet.box(if (text.isBlank()) JournalEntrySheet.blank else filled) }
+            fun mark() {
+                background = sheet.box(if (text.isBlank()) JournalEntrySheet.blank else filled)
+                setTextColor(when (key) {
+                    in typedKeys -> JournalEntrySheet.typedInk
+                    in hmiKeys -> JournalEntrySheet.hmiInk
+                    else -> JournalEntrySheet.ink
+                })
+            }
             setText(initial)
             mark()
-            doAfterTextChanged { mark() }
+            doAfterTextChanged {
+                if (hasFocus() && !filling) typedKeys += key
+                else if (filling) typedKeys -= key
+                mark()
+            }
             cell.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
+        fun TextView.required() = apply { setTextColor(JournalEntrySheet.requiredInk) }
         fun input(cell: LinearLayout, key: String, title: String, type: Int = InputType.TYPE_CLASS_TEXT,
                   caption: Boolean = true) {
             val initial = original.optString(key).ifBlank {
@@ -742,7 +931,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 textSize = 12f
                 if (key == "remarks") setTextColor(JournalEntrySheet.ink)
             }
-            val view = sheetEdit(cell, title, display, type,
+            val view = sheetEdit(cell, key, title, display, type,
                 if (key == "time") JournalEntrySheet.manual else Color.WHITE)
             edits[key] = view
             if (key in listOf("date", "item", "spec")) lookupInputs += view
@@ -760,7 +949,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val choices = listOf("") + options
             fields[key] = choose(title, choices, initial, "선택",
                 cell, display = { value -> if (key == "shift") shiftLabel(value) else value },
-                showLabel = false)
+                showLabel = false, boldValue = true)
             val spinner = cell.getChildAt(cell.childCount - 1) as Spinner
             spinner.minimumHeight = dp(32)
             fun mark() {
@@ -781,9 +970,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(basic, "기본정보")
         val basicRows = sheet.group(basic, 15)
         val first = sheet.subRow(basicRows)
-        sheet.text(first, "근무조", 2)
+        sheet.text(first, "근무조", 2).required()
         pick(sheet.cell(first), "shift", "근무조", listOf("1", "2", "3"))
-        sheet.text(first, "작성일")
+        sheet.text(first, "작성일").required()
         val dateCell = sheet.cell(first, 3)
         val dateControls = LinearLayout(this).apply { dateCell.addView(this, LinearLayout.LayoutParams(-1, -2)) }
         val dateInput = LinearLayout(this).apply { dateControls.addView(this, LinearLayout.LayoutParams(0, -2, 1f)) }
@@ -799,18 +988,44 @@ class CpvcJournalActivity : AppCompatActivity() {
             isEnabled = id != null || manual
             setOnClickListener { pickWorkDate(edits.getValue("date")) }
         })
-        sheet.text(first, "작성시간 (24h)", 2)
-        input(sheet.cell(first, 2), "time", "작성시간 (24h)", caption = false)
-        sheet.text(first, "등록분류", 2)
+        sheet.text(first, "작성시간 (24h)", 2).required()
+        val timeCell = sheet.cell(first, 2)
+        input(timeCell, "time", "작성시간 (24h)", caption = false)
+        // HMI opens a CP capture screen beside the time; this form stays as it is and is shown again on return.
+        LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val timeInput = edits.getValue("time")
+            timeCell.removeView(timeInput)
+            addView(timeInput, LinearLayout.LayoutParams(0, -2, 1f))
+            compactButton("HMI", this) {
+                // The capture screen opens with this 호기 chosen and its next 차수 filled in.
+                val chosen = fields.getValue("machine")()
+                if (chosen !in machines) {
+                    status.text = "사출기 호기를 먼저 선택하세요."
+                    machineSelector.performClick()
+                } else hmiMenu(history = false, machine = chosen)
+            }.apply {
+                (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(4) }
+            }
+            timeCell.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        sheet.text(first, "등록분류", 2).required()
         pick(sheet.cell(first, 2), "registrationType", "등록분류", listOf("양산품", "초도품", "4M"))
 
         val second = sheet.subRow(basicRows)
-        sheet.text(second, "호기", 2)
+        sheet.text(second, "호기", 2).required()
         pick(sheet.cell(second), "machine", "호기", machines)
-        sheet.text(second, "품목")
+        sheet.text(second, "품목").required()
         val itemCell = sheet.cell(second, 5)
         input(itemCell, "item", "품목", caption = false)
-        sheet.text(second, "규격")
+        // The 품목 input shares its cell with the 품목 선택 button on one line.
+        val itemLine = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        edits.getValue("item").let { itemInput ->
+            itemCell.removeView(itemInput)
+            itemLine.addView(itemInput, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        itemCell.addView(itemLine, LinearLayout.LayoutParams(-1, -2))
+        sheet.text(second, "규격").required()
         input(sheet.cell(second, 3), "spec", "규격", caption = false)
         sheet.text(second, "캐비티수")
         input(sheet.cell(second), "cavity", "캐비티수", InputType.TYPE_CLASS_NUMBER, caption = false)
@@ -828,6 +1043,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             background = sheet.box(JournalEntrySheet.blank)
             setTextColor(JournalEntrySheet.ink)
             contentDescription = "원료명 선택"
+            setTypeface(typeface, Typeface.BOLD)
         }
         fun selectMaterial() {
             selectOption("원료명 선택", materialOptions) { selected ->
@@ -866,6 +1082,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     selectOption("규격", bySpec.keys.toList()) { spec ->
                         val item = bySpec.getValue(spec)
                         catalogItemSelected = true
+                        filling = true
                         edits.getValue("item").setText("$category / $detail")
                         edits.getValue("spec").setText(spec)
                         edits.getValue("cavity").setText(item.cavity)
@@ -873,6 +1090,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                             ?.setScale(2, RoundingMode.HALF_UP)?.toPlainString().orEmpty())
                         edits.getValue("standardWeight").setText(item.standardWeight.movePointLeft(3).toPlainString())
                         edits.getValue("insertUnitWeight").setText(item.insertWeight.movePointLeft(3).toPlainString())
+                        filling = false
                     }
                 }
             }
@@ -888,18 +1106,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (id == null && !manual) edits.getValue("item").apply {
                 hint = "품목 선택"
                 setOnClickListener { if (!busy) openItems() }
-            } else {
-                // Keep the row height: the catalog button sits beside the typed 품목, not under it.
-                val itemInput = edits.getValue("item")
-                itemCell.removeView(itemInput)
-                val itemLine = LinearLayout(this).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    itemCell.addView(this, LinearLayout.LayoutParams(-1, -2))
-                }
-                itemLine.addView(itemInput, LinearLayout.LayoutParams(0, -2, 1f))
-                compactButton("품목 선택", itemLine) { openItems() }.apply {
-                    (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(4) }
-                }
+            } else compactButton("품목 선택", itemLine) { openItems() }.apply {
+                (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(4) }
             }
         }
         val labels = original.optJSONObject("labels") ?: JSONObject()
@@ -921,7 +1129,6 @@ class CpvcJournalActivity : AppCompatActivity() {
                 setOnClickListener { if (!busy) click() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
         }
-        viewMeasurements.setOnClickListener { scroll.smoothScrollTo(0, detailTable.top) }
         panel.isFocusableInTouchMode = true
         panel.requestFocus()
 
@@ -932,7 +1139,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val type = if (key in textMeasurements || textFields.optBoolean(key)) {
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
             } else number
-            val view = sheetEdit(cell, title, measurements.optString(key), type)
+            val view = sheetEdit(cell, key, title, measurements.optString(key), type)
             measurementInputs[key] = view
             edits[key] = view
             placed += key
@@ -988,7 +1195,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(extraTop, "개당 C/T (실측)")
         val actualCt = sheet.text(extraTop, "—", fill = JournalEntrySheet.calculated, bold = false)
         for ((key, title) in extraBottomColumns) {
-            sheet.text(extraBottom, title)
+            sheet.text(extraBottom, title).apply { if (key == "MATERIAL") required() }
             if (key == "MATERIAL") {
                 sheet.cell(extraBottom).addView(materialButton, LinearLayout.LayoutParams(-1, -2))
                 placed += key
@@ -1027,6 +1234,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(insertRow, "개당 인서트 중량 (kg)", 3)
         input(sheet.cell(insertRow, 2), "insertUnitWeight", "개당 인서트 중량 (kg)", number, caption = false)
         sheet.text(insertRow, "", 11)
+        // Not shown on the form: the value still comes from 품목 선택 and feeds 총인서트 (kg).
+        insertRow.visibility = View.GONE
+        edits.getValue("insertUnitWeight").isFocusable = false
         showSourcePhotos(original, ::smallButton)
 
         fun calculate() {
@@ -1079,6 +1289,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         fun currentForm(): JSONObject = JSONObject(original.toString()).apply {
             fields.forEach { (key, read) -> put(key, read()) }
             put("catalogItemSelected", catalogItemSelected)
+            put("typedFields", JSONArray(typedKeys.sorted()))
             if (optString("writerName").isBlank()) put("writerName", intent.getStringExtra("empName").orEmpty())
             put("measurements", JSONObject().apply {
                 measurementInputs.forEach { (key, view) -> put(key, view.text.toString().trim()) }
@@ -1183,7 +1394,8 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     private fun choose(title: String, values: List<String>, initial: String, placeholder: String,
                        container: LinearLayout = panel, highlighted: Boolean = false,
-                       display: (String) -> String = { it }, showLabel: Boolean = true): () -> String {
+                       display: (String) -> String = { it }, showLabel: Boolean = true,
+                       boldValue: Boolean = false): () -> String {
         val spinner = Spinner(this).apply {
             id = View.generateViewId()
             adapter = object : ArrayAdapter<String>(this@CpvcJournalActivity, android.R.layout.simple_spinner_item,
@@ -1191,6 +1403,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                     super.getView(position, convertView, parent).also { view ->
                         if (highlighted && view is TextView) view.setTextColor(JournalEntrySheet.ink)
+                        if (boldValue && view is TextView) view.setTypeface(view.typeface, Typeface.BOLD)
                     }
             }.apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             if (highlighted) minimumHeight = dp(48)
@@ -1262,6 +1475,14 @@ class CpvcJournalActivity : AppCompatActivity() {
     companion object {
         /** Main-menu `screenType` that opens the 조회 screen instead of pending OCR captures. */
         const val SCREEN_LIST = "journalList"
+        /** Opens the blank 공정일지 등록 form directly (main menu "사출기 공정일지 등록"). */
+        const val SCREEN_ENTRY = "journalEntry"
+        /** Set when a CP capture or history screen was opened from the 공정일지 등록 screen, so it returns there. */
+        const val FROM_JOURNAL = "fromJournal"
+        /** 사출기 호기 the CP capture screen starts with; its 차수 is then assigned automatically. */
+        const val MACHINE_NO = "machineNo"
+        /** REQUEST_ID a CP capture screen returns to the 공정일지 screen after saving. */
+        const val CAPTURE_REQUEST_ID = "captureRequestId"
         /** Form flag for a journal started blank by hand instead of from an OCR capture. */
         private const val MANUAL = "manual"
         private fun shiftLabel(value: String) = if (value in listOf("1", "2", "3")) "${value}조" else value
@@ -1318,6 +1539,8 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         private val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        private fun daysFromToday(days: Int) = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            .format(Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, days) }.time)
         private fun validDate(value: String) = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(value) &&
             runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(value) }.isSuccess
 
@@ -1337,6 +1560,12 @@ class CpvcJournalActivity : AppCompatActivity() {
         ) {
             if (requestId.isNullOrBlank()) {
                 openHistory()
+                return
+            }
+            // Opened from the 공정일지 screen: go straight back so it can show the saved values.
+            if (activity.intent.getBooleanExtra(FROM_JOURNAL, false)) {
+                activity.setResult(AppCompatActivity.RESULT_OK, Intent().putExtra(CAPTURE_REQUEST_ID, requestId))
+                activity.finish()
                 return
             }
             AlertDialog.Builder(activity)

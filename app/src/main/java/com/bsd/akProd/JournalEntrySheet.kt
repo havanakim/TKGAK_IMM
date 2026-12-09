@@ -47,13 +47,22 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
             parent.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         for ((title, fill) in listOf(
-            "파란색 · 사용자 입력" to manual, "노란색 · DB 조회 / 직접 입력" to lookup, "회색 · 자동계산" to calculated
+            "노란색 · DB 조회 / 직접 입력" to lookup, "회색 · 자동계산" to calculated
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
             setTextColor(ink)
             setPadding(dp(4), dp(1), dp(4), dp(1))
             setBackgroundColor(fill)
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        for ((title, color) in listOf(
+            "빨간 글씨 · 필수" to requiredInk, "주황 글씨 · HMI 추출값" to hmiInk, "초록 글씨 · 키보드 입력" to typedInk
+        )) line.addView(TextView(context).apply {
+            text = title
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(color)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
         }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
     }
 
@@ -66,7 +75,7 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
             row.addView(this, LinearLayout.LayoutParams(0, -1, span.toFloat()))
         }
 
-    fun text(row: LinearLayout, value: String, span: Int = 1, fill: Int = header, bold: Boolean = true): TextView =
+    fun text(row: LinearLayout, value: String, span: Int = 1, fill: Int = header, bold: Boolean = false): TextView =
         TextView(context).apply {
             text = value
             textSize = 12f
@@ -86,6 +95,10 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
 
     companion object {
         val ink = 0xFF142638.toInt()
+        /** Font colors on the 등록 screen: required item names, values from the HMI capture, values typed by keyboard. */
+        val requiredInk = 0xFFD32F2F.toInt()
+        val hmiInk = 0xFFE65100.toInt()
+        val typedInk = 0xFF2E7D32.toInt()
         val header = 0xFFE3EBF3.toInt()
         val previous = 0xFFF1F4F7.toInt()
         val blank = 0xFFFCE2D2.toInt()

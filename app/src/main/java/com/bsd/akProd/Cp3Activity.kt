@@ -110,6 +110,10 @@ open class Cp3Activity : AppCompatActivity() {
                 addView(round.spinner, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2))
             editing.add(picker.spinner); editing.add(round.spinner)
+            picker.autoRound(round) {
+                (if (recordPage == Cp3TableReader.INJECTION) CaptureSaveRepository.Target.COLORED_HMI else CaptureSaveRepository.Target.COLORED).jsonColumn
+            }
+            intent.getStringExtra(CpvcJournalActivity.MACHINE_NO)?.let(picker::choose)
         }
         actionRow("저장자료 조회" to { openHistory() }, "사진 촬영 추가" to {
             if (canEdit() && machine.ensureSelected() && round.ensureSelected()) {
@@ -832,6 +836,7 @@ open class Cp3Activity : AppCompatActivity() {
                 }
                 pending = false; saved = true
                 sourcePreviews.forEach { CaptureOriginals.originalFor(it).delete() }
+                CaptureOriginals.uploadPending(filesDir, user)
                 CapturePendingArchive.removeSaved(
                     this@Cp3Activity,
                     "cp3_pending",
@@ -868,6 +873,7 @@ open class Cp3Activity : AppCompatActivity() {
             startActivity(Intent(this, Cp3HistoryActivity::class.java).apply {
                 putExtra("empNo", this@Cp3Activity.intent.getStringExtra("empNo"))
                 putExtra("empName", this@Cp3Activity.intent.getStringExtra("empName"))
+                putExtra(CpvcJournalActivity.FROM_JOURNAL, this@Cp3Activity.intent.getBooleanExtra(CpvcJournalActivity.FROM_JOURNAL, false))
                 putExtra("screenType",recordPage)
                 if (id != null) putExtra("requestId", id)
             })

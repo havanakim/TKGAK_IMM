@@ -153,6 +153,8 @@ class Cp14Activity : AppCompatActivity() {
                 addView(round.spinner, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2))
             editing.add(picker.spinner); editing.add(round.spinner)
+            picker.autoRound(round) { Cp14Repository.targetOf(menu).jsonColumn }
+            intent.getStringExtra(CpvcJournalActivity.MACHINE_NO)?.let(picker::choose)
         }
         pageSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -901,6 +903,7 @@ class Cp14Activity : AppCompatActivity() {
                 }
                 pending = false; saved = true
                 sourcePreviews.forEach { CaptureOriginals.originalFor(it).delete() }
+                CaptureOriginals.uploadPending(filesDir, user)
                 CapturePendingArchive.removeSaved(
                     this@Cp14Activity,
                     "cp14_pending",
@@ -937,6 +940,7 @@ class Cp14Activity : AppCompatActivity() {
             startActivity(Intent(this, Cp14HistoryActivity::class.java).apply {
                 putExtra("empNo", this@Cp14Activity.intent.getStringExtra("empNo"))
                 putExtra("empName", this@Cp14Activity.intent.getStringExtra("empName"))
+                putExtra(CpvcJournalActivity.FROM_JOURNAL, this@Cp14Activity.intent.getBooleanExtra(CpvcJournalActivity.FROM_JOURNAL, false))
                 if (menu.isNotEmpty()) putExtra("screenType", menu)
                 if (id != null) putExtra("requestId", id)
             })

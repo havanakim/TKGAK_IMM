@@ -18,6 +18,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.root.findViewById<android.widget.TextView>(R.id.TextView11).text =
             "작업자: $user $name"
+        // Photos kept on this device before the DB table existed, or after a failed upload, go up now.
+        CaptureOriginals.uploadPending(filesDir, user)
 
         fun open(target: Class<*>, history: Boolean = false, screenType: String = "") {
             startActivity(Intent(this, target).apply {
@@ -26,27 +28,6 @@ class MainActivity : AppCompatActivity() {
                 putExtra("fromMenu", history)
                 putExtra("screenType", screenType)
             })
-        }
-        binding.btnCp3.setOnClickListener { open(Cp3Activity::class.java) }
-        binding.btnMeteringC.setOnClickListener { open(ColoredMeteringActivity::class.java) }
-        binding.btnCp14.setOnClickListener { open(Cp14Activity::class.java) }
-        binding.btnCp3History.setOnClickListener { open(Cp3HistoryActivity::class.java, true) }
-        binding.btnMeteringHistoryC.setOnClickListener {
-            open(Cp3HistoryActivity::class.java, true, Cp3TableReader.METERING)
-        }
-        binding.btnCp14History.setOnClickListener { open(Cp14HistoryActivity::class.java, true) }
-        binding.btnMetering.setOnClickListener {
-            open(
-                Cp14Activity::class.java,
-                screenType = Cp14TableReader.METERING
-            )
-        }
-        binding.btnMeteringHistory.setOnClickListener {
-            open(
-                Cp14HistoryActivity::class.java,
-                true,
-                Cp14TableReader.METERING
-            )
         }
         binding.btnPbInjection.setOnClickListener {
             open(Cp14Activity::class.java, screenType = Cp14TableReader.PB_INJECTION)
@@ -60,7 +41,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnPbMeteringHistory.setOnClickListener {
             open(Cp14HistoryActivity::class.java, true, Cp14TableReader.PB_METERING)
         }
-        binding.btnCpvcJournal.setOnClickListener { open(CpvcJournalActivity::class.java) }
+        binding.btnCpvcJournal.setOnClickListener {
+            open(CpvcJournalActivity::class.java, screenType = CpvcJournalActivity.SCREEN_ENTRY)
+        }
         binding.btnCpvcJournalList.setOnClickListener {
             open(CpvcJournalActivity::class.java, screenType = CpvcJournalActivity.SCREEN_LIST)
         }

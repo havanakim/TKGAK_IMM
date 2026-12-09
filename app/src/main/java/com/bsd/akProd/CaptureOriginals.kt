@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object CaptureOriginals {
     const val KEY = "ORIGINAL_IMAGE_ID"
@@ -51,30 +54,109 @@ internal object CaptureOriginals {
         }
     }
 
-    fun showIfAvailable(activity: AppCompatActivity, payload: JSONObject, title: String = "추출 원본 사진",
-                        addButton: (String, () -> Unit) -> Unit) {
-        val images = images(activity.filesDir, payload)
-        if (images.isEmpty()) return
-        addButton("$title (${images.size}장)") {
-            if (images.size == 1) show(activity, images.first(), 1)
-            else AlertDialog.Builder(activity).setTitle("추출 원본 사진")
-                .setItems(Array(images.size) { "사진 ${it + 1}" }) { _, index -> show(activity, images[index], index + 1) }
-                .setNegativeButton("닫기", null).show()
+    /** Marks a photo folder whose files are already in the DB ([CaptureOriginalDb]). */
+    private const val IN_DB = ".db"
+    private val uploader = Executors.newSingleThreadExecutor { Thread(it, "original-photo-upload").apply { isDaemon = true } }
+    private val queued = AtomicBoolean(false)
+    /** Ids known to have photos in the DB, so screens do not ask again. */
+    private val stored = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Uploads, in the background, every photo folder on this device that is not in the DB yet: the capture just
+     * saved and any kept from before. Folders stay on the device as a cache. A failure is logged and retried next time.
+     */
+    fun uploadPending(root: File, user: String) {
+        if (user.isBlank() || !queued.compareAndSet(false, true)) return
+        uploader.execute {
+            queued.set(false)
+            val folders = File(root, "hmi-originals").listFiles()
+                ?.filter { it.isDirectory && CaptureOriginalDb.uuid(it.name) != null && !File(it, IN_DB).exists() }
+                .orEmpty()
+            for (folder in folders) {
+                val files = imagesIn(folder)
+                if (files.isEmpty()) continue
+                try {
+                    if (!CaptureOriginalDb.upload(folder.name, user, files)) {
+                        CaptureDbLog.write("original photo upload skipped: ${CaptureOriginalDb.TABLE} missing")
+                        return@execute
+                    }
+                    File(folder, IN_DB).createNewFile()
+                    stored += folder.name
+                } catch (e: Exception) {
+                    CaptureDbLog.write("original photo upload failed id=${folder.name} ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
         }
     }
 
-    fun hasImages(root: File, payload: JSONObject): Boolean = images(root, payload).isNotEmpty()
-
-    private fun images(root: File, payload: JSONObject): List<File> =
-        directory(root, payload.optString(KEY))?.listFiles()
-            ?.filter { it.isFile && it.extension == "image" && it.length() > 0 }
-            ?.sortedBy { it.name }.orEmpty()
-
-    private fun directory(root: File, id: String): File? {
-        val uuid = runCatching { UUID.fromString(id).toString() }.getOrNull()
-        return if (uuid == id) File(File(root, "hmi-originals"), id) else null
+    /**
+     * Adds a button for the photos of [payload]: from this device, or, when they are not here, from the DB on click.
+     * A capture has [KEY] only when it was saved with photos.
+     */
+    fun showIfAvailable(activity: AppCompatActivity, payload: JSONObject, title: String = "추출 원본 사진",
+                        addButton: (String, () -> Unit) -> Unit) {
+        val id = payload.optString(KEY)
+        val images = images(activity.filesDir, payload)
+        if (images.isNotEmpty()) addButton("$title (${images.size}장)") { choose(activity, images) }
+        else if (CaptureOriginalDb.uuid(id) != null) addButton(title) { fetch(activity, id) }
     }
 
+    /** True if the photos of [payload] are on this device or in the DB. Queries the DB: call off the main thread. */
+    fun hasImages(root: File, payload: JSONObject): Boolean {
+        if (images(root, payload).isNotEmpty()) return true
+        val id = CaptureOriginalDb.uuid(payload.optString(KEY)) ?: return false
+        if (id in stored) return true
+        return ((CaptureOriginalDb.counts(listOf(id))[id] ?: 0) > 0).also { if (it) stored += id }
+    }
+
+    private fun fetch(activity: AppCompatActivity, id: String) {
+        val dialog = AlertDialog.Builder(activity).setTitle("추출 원본 사진")
+            .setMessage("DB에서 원본 사진을 불러오는 중…").setNegativeButton("닫기", null).show()
+        activity.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { cache(activity.filesDir, id) } }
+            if (!dialog.isShowing) return@launch
+            result.fold({ files ->
+                if (files.isEmpty()) dialog.setMessage("DB와 이 기기에 원본 사진이 없습니다.")
+                else { dialog.dismiss(); choose(activity, files) }
+            }) { dialog.setMessage("원본 사진을 불러오지 못했습니다: ${it.message}") }
+        }
+    }
+
+    /** Downloads the DB photos of [id] into this device's photo folder, which then serves later views. */
+    private fun cache(root: File, id: String): List<File> {
+        val destination = directory(root, id) ?: return emptyList()
+        if (destination.isDirectory) imagesIn(destination).takeIf { it.isNotEmpty() }?.let { return it }
+        destination.parentFile?.mkdirs()
+        val temporary = File(destination.parentFile, ".${UUID.randomUUID()}")
+        check(temporary.mkdirs()) { "원본 사진 폴더를 만들 수 없습니다." }
+        try {
+            if (CaptureOriginalDb.download(id, temporary) == 0) return emptyList()
+            File(temporary, IN_DB).createNewFile()
+            destination.deleteRecursively()
+            check(temporary.renameTo(destination)) { "원본 사진을 보관하지 못했습니다." }
+        } finally {
+            temporary.deleteRecursively()
+        }
+        stored += id
+        return imagesIn(destination)
+    }
+
+    private fun choose(activity: AppCompatActivity, images: List<File>) {
+        if (images.size == 1) show(activity, images.first(), 1)
+        else AlertDialog.Builder(activity).setTitle("추출 원본 사진")
+            .setItems(Array(images.size) { "사진 ${it + 1}" }) { _, index -> show(activity, images[index], index + 1) }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    private fun images(root: File, payload: JSONObject): List<File> =
+        directory(root, payload.optString(KEY))?.let(::imagesIn).orEmpty()
+
+    private fun imagesIn(folder: File): List<File> = folder.listFiles()
+        ?.filter { it.isFile && it.extension == "image" && it.length() > 0 }
+        ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }.orEmpty()
+
+    private fun directory(root: File, id: String): File? =
+        CaptureOriginalDb.uuid(id)?.let { File(File(root, "hmi-originals"), it) }
     private fun show(activity: AppCompatActivity, file: File, index: Int) {
         val preview = ImageView(activity).apply {
             adjustViewBounds = true

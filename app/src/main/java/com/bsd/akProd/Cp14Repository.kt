@@ -24,7 +24,7 @@ object Cp14Repository {
     fun hmiOf(menu: String) =
         if (menu in Cp14TableReader.pbPages) CaptureSaveRepository.HMI_PB else CaptureSaveRepository.HMI_MONO
 
-    private fun targetOf(menu: String) = when (menu) {
+    internal fun targetOf(menu: String) = when (menu) {
         Cp14TableReader.METERING -> CaptureSaveRepository.Target.MONO_METERING
         Cp14TableReader.PB_INJECTION -> CaptureSaveRepository.Target.PB
         Cp14TableReader.PB_METERING -> CaptureSaveRepository.Target.PB_METERING

@@ -145,6 +145,29 @@ internal object CaptureSaveRepository {
         }
     }
 
+    /**
+     * 차수 for the next capture of [deviceCode] today into [column] (JSON1 사출/보압, JSON2 계량): the latest 차수 if its
+     * [column] is still empty, so both screens of one 차수 share a row; otherwise the latest plus one; 1 if none today.
+     */
+    fun nextRound(deviceCode: String, column: String): Int {
+        require(column == "JSON1" || column == "JSON2")
+        return DBHelper.openConnection().use { c ->
+            c.prepareStatement(
+                """
+                SELECT TOP 1 ROUND_NO, CASE WHEN $column IS NULL THEN 0 ELSE 1 END FROM [dbo].[$TABLE]
+                WHERE DEVICE_CODE=? AND ROUND_NO IS NOT NULL
+                  AND CAPTURED_AT>=CAST(CAST(GETDATE() AS date) AS datetime2) AND CAPTURED_AT<DATEADD(day,1,CAST(CAST(GETDATE() AS date) AS datetime2))
+                ORDER BY ROUND_NO DESC
+                """.trimIndent()
+            ).use { s ->
+                s.queryTimeout = 15; s.setString(1, deviceCode)
+                s.executeQuery().use { r ->
+                    if (!r.next()) 1 else r.getInt(1) + r.getInt(2)
+                }
+            }
+        }
+    }
+
     /** The latest row with the same CAPTURED_AT date, 호기 and 차수, locked until commit; null if none. */
     private fun sameDayRow(c: Connection, deviceCode: String, round: Int, capturedAt: String): Long? {
         val day = capturedAt.take(10)
@@ -270,6 +293,20 @@ internal object CaptureSaveRepository {
         return JournalSourceCandidate(id, capturedAt, device, round, read(Part.INJECTION), read(Part.METERING))
     }
 
+    /** The capture row [id] with whichever screens it holds, whoever saved it; null if it does not exist. */
+    internal fun journalCandidate(id: String): JournalSourceCandidate? =
+        DBHelper.openConnection(directCapture = true).use { connection ->
+            connection.prepareStatement("""
+                SELECT $journalSourceColumns FROM [dbo].[$TABLE]
+                $journalMachineLookup
+                WHERE REQUEST_ID = ? AND (JSON1 IS NOT NULL OR JSON2 IS NOT NULL)
+            """.trimIndent()).use { statement ->
+                statement.queryTimeout = 30
+                statement.setLong(1, requestId(id))
+                statement.executeQuery().use { rows -> if (rows.next()) readJournalCandidate(rows) else null }
+            }
+        }
+
     internal fun journalSourcePair(user: String, id: String): JournalSourcePair? =
         DBHelper.openConnection(directCapture = true).use { connection ->
             connection.prepareStatement("""
@@ -284,7 +321,7 @@ internal object CaptureSaveRepository {
             }
         }
 
-    internal fun journalSources(user: String, day: String, machine: String, offset: Int): JournalSourcePage =
+    internal fun journalSources(user: String, from: String, to: String, machine: String, offset: Int): JournalSourcePage =
         DBHelper.openConnection(directCapture = true).use { connection ->
             val byMachine = if (machine.isBlank()) "" else "AND machine.effectiveCode = ?"
             connection.prepareStatement("""
@@ -301,8 +338,8 @@ internal object CaptureSaveRepository {
                 var parameter = 1
                 statement.setString(parameter++, user)
                 if (machine.isNotBlank()) statement.setString(parameter++, machine)
-                statement.setString(parameter++, "${day}T00:00:00")
-                statement.setString(parameter++, "${day}T00:00:00")
+                statement.setString(parameter++, "${from}T00:00:00")
+                statement.setString(parameter++, "${to}T00:00:00")
                 statement.setInt(parameter, offset)
                 statement.executeQuery().use { rows ->
                     val sources = mutableListOf<JournalSourceCandidate>()

@@ -87,7 +87,7 @@ class Cp3HistoryActivity : AppCompatActivity() {
     /** Opened from the menu: just close. Opened after registering: close the registration screen too and return to the main menu. */
     private fun leave() {
         if(!intent.getBooleanExtra("fromMenu",false)) startActivity(
-            android.content.Intent(this,MainActivity::class.java)
+            android.content.Intent(this, if (intent.getBooleanExtra(CpvcJournalActivity.FROM_JOURNAL, false)) CpvcJournalActivity::class.java else MainActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
