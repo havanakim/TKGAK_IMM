@@ -17,7 +17,7 @@ class MainActivity : AppCompatActivity() {
         val binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.findViewById<android.widget.TextView>(R.id.TextView11).text =
-            "작업자: $user $name"
+            "작업자: $user $name   ·   버전 v${BuildConfig.VERSION_NAME}"
         // Photos kept on this device before the DB table existed, or after a failed upload, go up now.
         CaptureOriginals.uploadPending(filesDir, user)
 
