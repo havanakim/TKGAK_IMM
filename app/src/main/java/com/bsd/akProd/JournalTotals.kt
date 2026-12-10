@@ -28,21 +28,27 @@ internal class JournalTotals(private val amount: (String) -> BigDecimal?) {
         else (cycle + (positive("ROBOT_DWELL") ?: BigDecimal.ZERO)).divide(cavity, 2, RoundingMode.HALF_UP)
     }
 
-    /** Display text for a weight-table key, as the AKEP form shows it. */
+    /** Display text for a weight-table key: weights in grams with one decimal, 증감율 in %. */
     fun text(key: String): String = when (key) {
-        "shot" -> display(shot)
-        "product" -> display(product)
-        "standardWeight" -> display(standard)
-        "insertShot" -> display(insert)
-        "runner" -> display(runner)
-        "actualWeight" -> display(perUnit)
-        "difference" -> display(difference)
+        "shot" -> grams(shot)
+        "product" -> grams(product)
+        "standardWeight" -> grams(standard)
+        "insertShot" -> grams(insert)
+        "runner" -> grams(runner)
+        "actualWeight" -> grams(perUnit)
+        "difference" -> grams(difference)
         "change" -> display(change, 2)
         else -> "—"
     }
 
     companion object {
+        /** Keys whose form input is in grams while [JournalTotals] works in kilograms. */
+        val gramInputs = setOf("shot", "product", "standardWeight", "insertUnitWeight")
+
         fun display(value: BigDecimal?, scale: Int = 4): String =
             value?.setScale(scale, RoundingMode.HALF_UP)?.toPlainString() ?: "—"
+
+        /** A weight held in kilograms, shown in grams with one decimal. */
+        fun grams(kilograms: BigDecimal?): String = display(kilograms?.movePointRight(3), 1)
     }
 }

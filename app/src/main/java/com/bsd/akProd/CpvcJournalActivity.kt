@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.graphics.Rect
+import android.widget.Toast
 import android.view.View
 import android.view.ViewGroup
 import android.view.Gravity
@@ -52,6 +53,10 @@ class CpvcJournalActivity : AppCompatActivity() {
     private var listJob: Job? = null
     private var previousJob: Job? = null
     private var saveScreen: (Bundle) -> Unit = {}
+    private val drafts by lazy { JournalDraftStore(applicationContext) }
+    /** 임시저장 of the open editor; [force] writes even when nothing changed since the last draft. */
+    private var saveDraft: (force: Boolean) -> Boolean = { false }
+    private var draftJob: Job? = null
     private var refreshOnReturn = false
     // CP capture screens opened from here; a saved capture comes back as its REQUEST_ID.
     private val captureLauncher = registerForActivityResult(
@@ -81,7 +86,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             } else if (savedInstanceState.getBoolean("detail") && id != null) {
                 detail(InjectionJournalStore.Entry(id, source, form))
             } else {
-                editor(form, id, source)
+                editor(form, id, source, draftChecked = true)
             }
         } else if (savedInstanceState == null && intent.hasExtra("capture")) {
             importCapture()
@@ -92,6 +97,12 @@ class CpvcJournalActivity : AppCompatActivity() {
         } else {
             pendingCaptures()
         }
+    }
+
+    override fun onPause() {
+        // Leaving the app, the screen turning off or a CP capture screen opening: keep what was typed.
+        saveDraft(false)
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -217,7 +228,12 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
             val source = state.getString("source")?.takeIf(String::isNotBlank)
                 ?: if (id == null) "$requestId:paired" else null
-            editor(mergeCapture(form, capture), id, source)
+            val previousSource = state.getString("source")?.takeIf(String::isNotBlank)
+            // A blank journal that takes in a capture is kept under that capture's source from now on.
+            if (JournalDraftStore.key(id, previousSource) != JournalDraftStore.key(id, source)) {
+                drafts.delete(owner, id, previousSource)
+            }
+            editor(mergeCapture(form, capture), id, source, draftChecked = true)
             status.text = "HMI 추출자료 ${requestId}번 값을 반영했습니다."
         }
     }
@@ -424,6 +440,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         compactButton("미작성 OCR 자료", nav) { pendingCaptures() }
         compactButton("공정일지 등록", nav) { manualEntry() }
+        val saved = drafts.list(owner)
+        if (saved.isNotEmpty()) compactButton("임시저장 ${saved.size}건", nav) { openDraft() }
 
         val filter = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -671,7 +689,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         for (keys in others.chunked(15)) valueRows("기타 측정값", keys.associateWith { labels.optString(it, it) })
 
         val bottom = sheet.row()
-        sheet.text(bottom, "중량 (kg)")
+        sheet.text(bottom, "중량 (g)")
         val weight = sheet.group(bottom, 5)
         for ((left, right) in weightRows) {
             val row = sheet.subRow(weight)
@@ -841,11 +859,48 @@ class CpvcJournalActivity : AppCompatActivity() {
         .put("date", today())
         .put("time", SimpleDateFormat("HH:mm", Locale.US).format(Date())))
 
-    private fun editor(original: JSONObject, id: Long? = null, source: String? = null) {
+    /** Lists this 사번's 임시저장 journals; choosing one reopens it as it was left. */
+    private fun openDraft() {
+        val saved = drafts.list(owner)
+        if (saved.isEmpty()) {
+            list("임시저장된 공정일지가 없습니다.")
+            return
+        }
+        val time = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA)
+        val names = saved.map { draft ->
+            val form = draft.form
+            val machine = form.optString("machine").let { if (it.isBlank()) "" else "${it}호기" }
+            val title = listOf(form.optString("date").replace('-', '/'), machine, shiftLabel(form.optString("shift")),
+                form.optString("item")).filter(String::isNotBlank).joinToString(" · ").ifBlank { "작성 중 일지" }
+            "$title\n${if (draft.id != null) "수정" else "신규"} · 임시저장 ${time.format(Date(draft.savedAt))}"
+        }
+        AlertDialog.Builder(this).setTitle("임시저장 공정일지")
+            .setItems(names.toTypedArray()) { _, index ->
+                val draft = saved[index]
+                editor(draft.form, draft.id, draft.source, draftChecked = true)
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    private fun editor(original: JSONObject, id: Long? = null, source: String? = null, draftChecked: Boolean = false) {
         // A manual (blank) new journal has no capture source, so 호기·작성일·품목 stay editable.
         val manual = id == null && original.optBoolean(MANUAL)
         if (id == null && source.isNullOrBlank() && !manual) {
             sourceSelection(original.optString("date").ifBlank(::today), original.optString("machine"))
+            return
+        }
+        // A draft left for this journal (crash, closed app, failed save) is offered before starting over.
+        val draft = if (draftChecked) null else drafts.find(owner, id, source)
+        if (draft != null) {
+            val time = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date(draft.savedAt))
+            AlertDialog.Builder(this).setTitle("임시저장된 작성 내용")
+                .setMessage("$time 에 임시저장된 작성 내용이 있습니다. 불러오시겠습니까?\n새로 작성하면 임시저장 내용은 삭제됩니다.")
+                .setCancelable(false)
+                .setPositiveButton("불러오기") { _, _ -> editor(draft.form, id, source, draftChecked = true) }
+                .setNegativeButton("새로 작성") { _, _ ->
+                    drafts.delete(owner, id, source)
+                    editor(original, id, source, draftChecked = true)
+                }.show()
             return
         }
         show(if (id == null) "CPVC 사출 공정 등록" else "사출 공정 수정")
@@ -873,10 +928,19 @@ class CpvcJournalActivity : AppCompatActivity() {
             setOnClickListener { if (!busy) click() }
             toolbar.addView(this)
         }
+        action("임시저장") {
+            if (saveDraft(true)) {
+                val time = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
+                status.text = "$time 임시저장했습니다. 저장 전까지 이 기기에 보관되며, 조회 화면의 임시저장에서 다시 열 수 있습니다."
+                scroll.smoothScrollTo(0, 0)
+            }
+        }
         action("취소") {
-            AlertDialog.Builder(this).setMessage("작성 중인 변경을 취소하시겠습니까?")
+            AlertDialog.Builder(this).setMessage("작성 중인 변경을 취소하시겠습니까?\n임시저장한 내용도 삭제됩니다.")
                 .setNegativeButton("계속 작성", null)
                 .setPositiveButton("취소") { _, _ ->
+                    saveDraft = { false }
+                    drafts.delete(owner, id, source)
                     if (id == null) list() else detail(InjectionJournalStore.Entry(id, source, original))
                 }.show()
         }
@@ -906,10 +970,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         val typedKeys = original.optJSONArray("typedFields")
             ?.let { array -> (0 until array.length()).map(array::optString) }.orEmpty().toMutableSet()
         var filling = false
+        // Per input key: its control, its name in save messages, and how to redraw it without the error border.
+        val controls = linkedMapOf<String, View>()
+        val titles = mutableMapOf<String, String>()
+        val markers = mutableMapOf<String, () -> Unit>()
         fun sheetEdit(cell: LinearLayout, key: String, title: String, initial: String, type: Int,
                       filled: Int = Color.WHITE) = EditText(this).apply {
             this.id = View.generateViewId()
             contentDescription = title
+            controls[key] = this
+            titles.getOrPut(key) { title.substringBefore(" (") }
             inputType = type
             textSize = 13f
             gravity = Gravity.CENTER
@@ -918,6 +988,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
             setSingleLine(type and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0)
             fun mark() {
+                error = null
                 background = sheet.box(if (text.isBlank()) JournalEntrySheet.blank else filled)
                 setTextColor(when (key) {
                     in typedKeys -> JournalEntrySheet.typedInk
@@ -927,6 +998,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
             setText(initial)
             mark()
+            markers[key] = ::mark
             doAfterTextChanged {
                 if (hasFocus() && !filling) typedKeys += key
                 else if (filling) typedKeys -= key
@@ -940,10 +1012,15 @@ class CpvcJournalActivity : AppCompatActivity() {
             val initial = original.optString(key).ifBlank {
                 if (key == "product") original.optJSONObject("measurements")?.optString("PRODUCT_WEIGHT").orEmpty() else ""
             }
-            val kilograms = key == "shot" || key == "product"
+            // Weights are entered in grams (one decimal). shot/product are stored in grams already;
+            // standardWeight/insertUnitWeight stay stored in kilograms, so they convert both ways.
+            val grams = key == "shot" || key == "product"
+            val storedKilograms = key == "standardWeight" || key == "insertUnitWeight"
             val display = when {
                 key == "date" -> initial.replace('-', '/')
-                kilograms -> initial.toBigDecimalOrNull()?.movePointLeft(3)?.stripTrailingZeros()?.toPlainString() ?: initial
+                grams -> initial.toBigDecimalOrNull()?.setScale(1, RoundingMode.HALF_UP)?.toPlainString() ?: initial
+                storedKilograms -> initial.toBigDecimalOrNull()?.movePointRight(3)?.setScale(1, RoundingMode.HALF_UP)
+                    ?.toPlainString() ?: initial
                 else -> initial
             }
             if (caption) label(title, cell).apply {
@@ -958,7 +1035,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val entered = view.text.toString().trim()
                 when {
                     key == "date" -> entered.replace('/', '-')
-                    kilograms -> entered.toBigDecimalOrNull()?.movePointRight(3)?.toPlainString() ?: entered
+                    storedKilograms -> entered.toBigDecimalOrNull()?.movePointLeft(3)?.stripTrailingZeros()
+                        ?.toPlainString() ?: entered
                     else -> entered
                 }
             }
@@ -979,6 +1057,9 @@ class CpvcJournalActivity : AppCompatActivity() {
                 })
             }
             mark()
+            controls[key] = spinner
+            titles[key] = title
+            markers[key] = ::mark
             if (key == "machine") machineSelector = spinner
             else spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = mark()
@@ -1074,6 +1155,11 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         materialButton.setOnClickListener { if (!busy) selectMaterial() }
         if (material.isNotBlank()) materialButton.background = sheet.box(Color.WHITE)
+        controls["MATERIAL"] = materialButton
+        titles["MATERIAL"] = "원료명"
+        markers["MATERIAL"] = {
+            materialButton.background = sheet.box(if (material.isBlank()) JournalEntrySheet.blank else Color.WHITE)
+        }
         if (id == null && !manual) {
             machineSelector.isEnabled = false
             edits.getValue("date").apply {
@@ -1107,8 +1193,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                         edits.getValue("cavity").setText(item.cavity)
                         edits.getValue("standardCt").setText(item.standardCt?.takeIf { it.signum() > 0 }
                             ?.setScale(2, RoundingMode.HALF_UP)?.toPlainString().orEmpty())
-                        edits.getValue("standardWeight").setText(item.standardWeight.movePointLeft(3).toPlainString())
-                        edits.getValue("insertUnitWeight").setText(item.insertWeight.movePointLeft(3).toPlainString())
+                        edits.getValue("standardWeight").setText(item.standardWeight.setScale(1, RoundingMode.HALF_UP).toPlainString())
+                        edits.getValue("insertUnitWeight").setText(item.insertWeight.setScale(1, RoundingMode.HALF_UP).toPlainString())
                         filling = false
                     }
                 }
@@ -1230,7 +1316,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
 
         val bottom = sheet.row()
-        sheet.text(bottom, "중량 (kg)")
+        sheet.text(bottom, "중량 (g)")
         val weight = sheet.group(bottom, 5)
         val remarks = sheet.cell(bottom, 10)
         input(remarks, "remarks", "특이사항", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
@@ -1250,16 +1336,19 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
         val insertRow = sheet.row()
-        sheet.text(insertRow, "개당 인서트 중량 (kg)", 3)
-        input(sheet.cell(insertRow, 2), "insertUnitWeight", "개당 인서트 중량 (kg)", number, caption = false)
+        sheet.text(insertRow, "개당 인서트 중량 (g)", 3)
+        input(sheet.cell(insertRow, 2), "insertUnitWeight", "개당 인서트 중량 (g)", number, caption = false)
         sheet.text(insertRow, "", 11)
-        // Not shown on the form: the value still comes from 품목 선택 and feeds 총인서트 (kg).
+        // Not shown on the form: the value still comes from 품목 선택 and feeds 총인서트 (g).
         insertRow.visibility = View.GONE
         edits.getValue("insertUnitWeight").isFocusable = false
         showSourcePhotos(original, ::smallButton)
 
         fun calculate() {
-            val totals = JournalTotals { key -> edits[key]?.text?.toString()?.trim()?.toBigDecimalOrNull() }
+            val totals = JournalTotals { key ->
+                edits[key]?.text?.toString()?.trim()?.toBigDecimalOrNull()
+                    ?.let { if (key in JournalTotals.gramInputs) it.movePointLeft(3) else it }
+            }
             actualCt.text = JournalTotals.display(totals.ct ?: BigDecimal.ZERO, 2)
             for (key in outputs.keys) outputs.getValue(key).text = totals.text(key)
         }
@@ -1300,7 +1389,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         lookupInputs.forEach { it.doAfterTextChanged { refreshPrevious() } }
         machineSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refreshPrevious()
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                markers["machine"]?.invoke()
+                refreshPrevious()
+            }
             override fun onNothingSelected(parent: AdapterView<*>?) = refreshPrevious()
         }
         refreshPrevious()
@@ -1316,36 +1408,76 @@ class CpvcJournalActivity : AppCompatActivity() {
             })
         }
         saveScreen = { saveForm(it, currentForm(), id, source) }
+        // 임시저장: written every few seconds while something changed, when the app is left and on each save
+        // attempt, so a crash or a save lost on a Wi-Fi dead spot keeps the form. Opening alone writes nothing.
+        var lastDraft = currentForm().toString()
+        saveDraft = { force ->
+            val now = currentForm().toString()
+            if (force || now != lastDraft) {
+                drafts.save(owner, id, source, JSONObject(now))
+                lastDraft = now
+                true
+            } else false
+        }
+        draftJob = lifecycleScope.launch {
+            while (true) {
+                delay(5_000)
+                runCatching { saveDraft(false) }
+            }
+        }
         saveButton.setOnClickListener {
             if (busy) return@setOnClickListener
+            saveDraft(false)
             val result = currentForm()
-            val invalid = when {
-                id == null && !manual && listOf("date", "machine", "round").any { result.optString(it) != original.optString(it) } ->
-                    "작업일·호기·차수를 바꾸려면 해당 조건의 추출자료를 선택하세요."
-                !validDate(result.optString("date")) -> "작성일을 YYYY/MM/DD 형식으로 입력하세요."
-                !Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(result.optString("time")) -> "작성시간을 HH:mm 형식으로 입력하세요."
-                result.optString("machine") !in machines || result.optString("shift").isBlank() -> "호기와 근무조를 선택하세요."
-                id == null && result.optString("registrationType").isBlank() -> "등록분류를 선택하세요."
-                id == null && cpvc && !manual && !catalogItemSelected -> "품목 선택을 눌러 품목·상세품목·규격을 선택하세요."
-                result.optString("item").isBlank() || result.optString("spec").isBlank() -> "품목과 규격을 입력하세요."
-                id == null && material.isBlank() -> "시간 표 오른쪽의 원료명을 선택하세요."
-                listOf("round", "cavity").any { key -> result.optString(key).let { it.isNotEmpty() && (it.toIntOrNull() ?: 0) <= 0 } } ->
-                    "차수와 캐비티 수는 양의 정수로 입력하세요."
-                listOf("cycle", "shot", "product", "standardCt", "standardWeight", "insertUnitWeight").any { key ->
-                    result.optString(key).let { it.isNotEmpty() && (it.toBigDecimalOrNull()?.signum() ?: -1) < 0 }
-                } -> "사이클 시간과 중량은 0 이상 숫자로 입력하세요."
-                measurementInputs.any { (key, view) ->
-                    key !in textMeasurements && !textFields.optBoolean(key) &&
-                        view.text.toString().trim().let { it.isNotEmpty() && it.toBigDecimalOrNull() == null }
-                } ->
-                    "공정 측정값을 숫자로 입력하세요."
-                else -> null
+            if (id == null && !manual && listOf("date", "machine", "round").any { result.optString(it) != original.optString(it) }) {
+                status.text = "작업일·호기·차수를 바꾸려면 해당 조건의 추출자료를 선택하세요."
+                scroll.smoothScrollTo(0, 0)
+                return@setOnClickListener
             }
-            if (invalid != null) {
-                status.text = invalid
-                if (material.isBlank() && invalid == "시간 표 오른쪽의 원료명을 선택하세요.") {
-                    materialButton.requestRectangleOnScreen(Rect(0, 0, materialButton.width, materialButton.height), true)
-                } else scroll.smoothScrollTo(0, 0)
+            // Every item that blocks saving, in form order: key → name shown to the user.
+            val problems = linkedMapOf<String, String>()
+            fun need(key: String, ok: Boolean, hint: String = "") {
+                if (!ok && key !in problems) problems[key] = titles[key].orEmpty().ifBlank { key } + hint
+            }
+            fun text(key: String) = result.optString(key).trim()
+            need("shift", text("shift").isNotBlank())
+            need("date", validDate(text("date")), if (text("date").isBlank()) "" else "(YYYY/MM/DD)")
+            need("time", Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(text("time")),
+                if (text("time").isBlank()) "" else "(HH:mm)")
+            if (id == null) need("registrationType", text("registrationType").isNotBlank())
+            need("machine", text("machine") in machines)
+            need("item", text("item").isNotBlank())
+            if (id == null && cpvc && !manual) need("item", catalogItemSelected, "(품목 선택)")
+            need("spec", text("spec").isNotBlank())
+            if (id == null) need("MATERIAL", material.isNotBlank())
+            need("cavity", text("cavity").let { it.isEmpty() || (it.toIntOrNull() ?: 0) > 0 }, "(양의 정수)")
+            for (key in listOf("cycle", "standardCt", "shot", "product", "standardWeight", "insertUnitWeight")) {
+                need(key, text(key).let { it.isEmpty() || (it.toBigDecimalOrNull()?.signum() ?: -1) >= 0 }, "(0 이상 숫자)")
+            }
+            for ((key, view) in measurementInputs) {
+                if (key in textMeasurements || textFields.optBoolean(key)) continue
+                need(key, view.text.toString().trim().let { it.isEmpty() || it.toBigDecimalOrNull() != null }, "(숫자)")
+            }
+            val round = text("round")
+            val badRound = round.isNotEmpty() && (round.toIntOrNull() ?: 0) <= 0
+            if (problems.isNotEmpty() || badRound) {
+                // Redraw last attempt's marks, then outline every cell that blocks saving in red.
+                markers.values.forEach { it() }
+                for (key in problems.keys) {
+                    val control = controls[key] ?: continue
+                    control.background = sheet.errorBox()
+                    if (control is EditText) control.error = "${problems.getValue(key)} 확인"
+                }
+                val names = problems.values.toMutableList().apply { if (badRound) add("차수(추출자료)") }
+                val message = "저장할 수 없습니다. 빨간 테두리 항목을 확인하세요: ${names.joinToString(", ")}"
+                status.text = message
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                val first = problems.keys.firstNotNullOfOrNull { controls[it] }
+                if (first == null) scroll.smoothScrollTo(0, 0)
+                else {
+                    first.requestRectangleOnScreen(Rect(0, 0, first.width, first.height), false)
+                    if (first is EditText && first.isFocusable) first.requestFocus()
+                }
                 return@setOnClickListener
             }
             runTask({
@@ -1359,6 +1491,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                 }
                 store.save(owner, id, source, result)
             }) { _ ->
+                saveDraft = { false }
+                drafts.delete(owner, id, source)
                 dateFilter = today()
                 machineFilter = ""
                 list("공정일지를 저장했습니다.")
@@ -1377,6 +1511,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         listJob?.cancel()
         previousJob?.cancel()
         saveScreen = {}
+        saveDraft = { false }
+        draftJob?.cancel()
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (16 * resources.displayMetrics.density).toInt()
@@ -1550,10 +1686,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         private val extraBottomColumns = linkedMapOf(
             "OIL_TEMP" to "유온온도 (℃)", "MATERIAL" to "원료명", "ROOM_TEMP" to "온도 (℃)")
         private val weightRows = listOf(
-            ("shot" to "총중량 (kg)") to ("insertShot" to "총인서트 (kg)"),
-            ("product" to "제품총중량 (kg)") to ("runner" to "총런너 (kg)"),
-            ("actualWeight" to "개당중량 (kg)") to ("standardWeight" to "개당표준 (kg)"),
-            ("difference" to "중량차이 (kg)") to ("change" to "증감율 (%)")
+            ("shot" to "총중량 (g)") to ("insertShot" to "총인서트 (g)"),
+            ("product" to "제품총중량 (g)") to ("runner" to "총런너 (g)"),
+            ("actualWeight" to "개당중량 (g)") to ("standardWeight" to "개당표준 (g)"),
+            ("difference" to "중량차이 (g)") to ("change" to "증감율 (%)")
         )
 
         private val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED

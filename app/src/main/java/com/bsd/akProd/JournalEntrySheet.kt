@@ -93,6 +93,12 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
         setStroke(dp(1).coerceAtLeast(1), 0xFFBAC8D5.toInt())
     }
 
+    /** A cell that blocked saving: required or invalid, drawn with a thick red border until it is changed. */
+    fun errorBox(fill: Int = blank) = GradientDrawable().apply {
+        setColor(fill)
+        setStroke(dp(2).coerceAtLeast(2), requiredInk)
+    }
+
     private fun dp(value: Int) = (value * density).toInt()
 
     companion object {
