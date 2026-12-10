@@ -451,7 +451,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val machine = choose("호기", listOf("") + machines, machineFilter, "전체", filter, showLabel = false)
         filter.getChildAt(filter.childCount - 1).layoutParams = LinearLayout.LayoutParams(dp(130), -2)
         caption("근무조")
-        val shift = choose("근무조", listOf("", "1", "2", "3"), shiftFilter, "전체", filter,
+        val shift = choose("근무조", listOf("", "A", "B", "C", "D"), shiftFilter, "전체", filter,
             display = { shiftLabel(it) }, showLabel = false)
         filter.getChildAt(filter.childCount - 1).layoutParams = LinearLayout.LayoutParams(dp(110), -2)
         compactButton("조회", filter) {
@@ -562,6 +562,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
+        var printable: View? = null
+        compactButton("출력", header) { printJournal(form, printable) }
         compactButton("수정", header) { editor(form, entry.id, entry.source) }
         if (canDelete(entry)) compactButton("삭제", header) { confirmDelete(entry) }
         val info = LinearLayout(this).apply {
@@ -578,6 +580,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         showSourcePhotos(form) { title, click -> compactButton(title, photos, click) }
 
         val sheet = JournalEntrySheet(this, host)
+        printable = sheet.view
         val measurements = journalMeasurements(form.optJSONObject("measurements"))
         val labels = form.optJSONObject("labels") ?: JSONObject()
         fun value(key: String) = form.optString(key).ifBlank { measurements.optString(key) }
@@ -688,6 +691,22 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
         scroll.post { scroll.smoothScrollTo(0, host.top) }
+    }
+
+    /** Prints the shown journal on A4 landscape (printer or PDF) through the Android print dialog. */
+    private fun printJournal(form: JSONObject, sheet: View?) {
+        val date = form.optString("date")
+        val machine = form.optString("machine")
+        val shift = shiftLabel(form.optString("shift"))
+        val item = listOf(form.optString("item"), form.optString("spec")).filter(String::isNotBlank).joinToString(" / ")
+        val subtitle = listOf("작성일 ${date.replace('-', '/')} ${form.optString("time")}".trim(),
+            "호기 $machine", "근무조 $shift", item, "등록자 ${form.optString("writerName").ifBlank { owner }}")
+            .filter(String::isNotBlank).joinToString("  ·  ")
+        val job = listOf("CPVC사출공정", date, machine, shift).filter(String::isNotBlank).joinToString("_")
+        val started = sheet != null && runCatching {
+            JournalPrint.print(this, job, "CPVC 사출 공정", subtitle, sheet)
+        }.getOrDefault(false)
+        if (!started) status.text = "출력할 화면을 준비하지 못했습니다. 잠시 후 다시 눌러 주세요."
     }
 
     /** Header rows of one form block; returns the row that carries the column headings. */
@@ -971,7 +990,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val basicRows = sheet.group(basic, 15)
         val first = sheet.subRow(basicRows)
         sheet.text(first, "근무조", 2).required()
-        pick(sheet.cell(first), "shift", "근무조", listOf("1", "2", "3"))
+        pick(sheet.cell(first), "shift", "근무조", listOf("A", "B", "C", "D"))
         sheet.text(first, "작성일").required()
         val dateCell = sheet.cell(first, 3)
         val dateControls = LinearLayout(this).apply { dateCell.addView(this, LinearLayout.LayoutParams(-1, -2)) }
@@ -1485,7 +1504,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         const val CAPTURE_REQUEST_ID = "captureRequestId"
         /** Form flag for a journal started blank by hand instead of from an OCR capture. */
         private const val MANUAL = "manual"
-        private fun shiftLabel(value: String) = if (value in listOf("1", "2", "3")) "${value}조" else value
+        private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
         private val conditionColumns = linkedMapOf(

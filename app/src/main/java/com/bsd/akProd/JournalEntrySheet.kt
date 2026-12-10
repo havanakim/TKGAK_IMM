@@ -16,6 +16,8 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
     // Not named `width`: inside View.apply {} that name would resolve to the view's own (still 0) width.
     private val sheetWidth = if (viewport >= dp(688)) viewport else dp(16 * 54)
     private val table = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    /** The whole table at full width, for drawing it off screen (출력). */
+    val view: LinearLayout get() = table
 
     init {
         parent.addView(HorizontalScrollView(context).apply {
