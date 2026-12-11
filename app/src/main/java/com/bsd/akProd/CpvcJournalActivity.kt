@@ -208,6 +208,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 if (key in textKeys) textFields.put(target, true)
             }
         }
+        measurements.optString("CT_COOL").takeIf { it.isNotBlank() }?.let { measurements.put("CT_COOL", oneDecimal(it)) }
         // 흘림방지 위치: 흘림방지2 위치 − 계량5 위치 (S5), both from the 계량·흘림방지(c) screen.
         suckBackPosition(measurements)?.let {
             measurements.put(SUCK_BACK_POSITION, it)
@@ -275,7 +276,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val hmi = form.optJSONArray("temperatureFields")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty()
         form.put("temperatureFields", JSONArray((hmi + keys).distinct()))
         editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true)
-        val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온")
+        val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
         fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let { names[it] ?: it } +
             if (key.startsWith(ColorTemperatureReader.SET_POINT)) " s.p" else ""
         status.text = "$screen 온도를 반영했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
@@ -1757,12 +1758,19 @@ class CpvcJournalActivity : AppCompatActivity() {
         private val setPointColumns = TemperatureReader.keys.toSet()
         /** Form key of the 이전값 shown while the journal was written: AKEP's date/time/cycle/measurements + found. */
         private const val PREVIOUS_VALUES = "previousValues"
-        /** 흘림방지 위치 (mm): 흘림방지2 위치 − 계량5 위치. */
+        /**
+         * 흘림방지 위치 (mm). Colored 계량·흘림방지 screen: 흘림방지2 위치 − 계량5 위치. Mono 계량·배압 및 흘림방지 screen:
+         * 흘림 방지 설정 "2 : 계량 이후" as shown ([Cp14TableReader.SUCK_BACK]).
+         */
         internal const val SUCK_BACK_POSITION = "SUCKBACK_POS"
+        /** 냉각 and 흘림방지 위치 from an HMI screen are shown with one decimal (65.0, 3.5). */
+        internal fun oneDecimal(value: String) = value.toBigDecimalOrNull()?.setScale(1, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: value
         internal fun suckBackPosition(measurements: JSONObject): String? {
-            val suckBack = measurements.optString("SUCKBACK_2_POSITION").toBigDecimalOrNull() ?: return null
-            val meter = measurements.optString("S5").toBigDecimalOrNull() ?: return null
-            return suckBack.subtract(meter).stripTrailingZeros().toPlainString()
+            val meter = measurements.optString("S5").toBigDecimalOrNull()
+            measurements.optString("SUCKBACK_2_POSITION").toBigDecimalOrNull()?.let { suckBack ->
+                if (meter != null) return oneDecimal(suckBack.subtract(meter).toPlainString())
+            }
+            return measurements.optString(Cp14TableReader.SUCK_BACK).takeIf { it.toBigDecimalOrNull() != null }?.let(::oneDecimal)
         }
         private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"

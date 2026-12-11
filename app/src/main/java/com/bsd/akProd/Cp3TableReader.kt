@@ -15,7 +15,13 @@ object Cp3TableReader {
     val meteringRows=linkedMapOf("PRESSURE" to "압력 (kgf/cm²)","SPEED" to "속도 (%)","POSITION" to "위치 (mm)","BACK_PRESSURE" to "배압 (kgf/cm²)")
     val meteringLabels=linkedMapOf<String,String>().apply {
         meteringStages.forEach { stage -> meteringRows.forEach { (row,title) -> put("${stage}_$row",stageName(stage)+" · $title") } }
+        put(COOL_TIME,stageName(COOL)+" · 설정 (sec)")
     }
+    /** 계량·흘림방지 screen, right of the table: 냉각시간 (the set value above the black current one), saved as CT_COOL. */
+    const val COOL="COOL"
+    const val COOL_TIME="COOL_TIME"
+    /** The screen's field groups in entry order: its stage columns, then 냉각시간 on the 계량 page. */
+    fun groupsFor(page: String)=stagesFor(page)+if(page==METERING) listOf(COOL) else emptyList()
     fun labelsFor(page: String)=if(page==METERING) meteringLabels else labels
     fun stagesFor(page: String)=if(page==METERING) meteringStages else stages
     fun rowsFor(page: String)=if(page==METERING) meteringRows else rowLabels
@@ -44,6 +50,8 @@ object Cp3TableReader {
         storedRowNames.forEach { (prefix, rows) ->
             for (n in 1..5) rows.forEach { (row, name) -> put("${prefix}_${n}_$row", "$name$n") }
         }
+        // The journal's 공정조건 냉각.
+        put(COOL_TIME, "CT_COOL")
     }
     private val internalNames = storedNames.entries.associate { (key, name) -> name to key }
 
@@ -52,7 +60,7 @@ object Cp3TableReader {
 
     /** The internal key for a saved FIELDS name (the reverse of [storedKey]). */
     fun internalKey(stored: String): String = internalNames[stored] ?: stored
-    fun stageName(stage: String) = (if(stage.startsWith("SUCKBACK")) "흘림방지" else if(stage.startsWith("METER")) "계량 " else if(stage.startsWith("HOLD")) "보압 " else "사출 ")+stage.substringAfterLast('_')
+    fun stageName(stage: String) = if(stage==COOL) "냉각시간" else (if(stage.startsWith("SUCKBACK")) "흘림방지" else if(stage.startsWith("METER")) "계량 " else if(stage.startsWith("HOLD")) "보압 " else "사출 ")+stage.substringAfterLast('_')
     data class Word(val text: String,val left: Float,val top: Float,val right: Float,val bottom: Float) {
         val x get()=(left+right)/2
         val y get()=(top+bottom)/2

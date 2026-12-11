@@ -5,7 +5,7 @@ object Cp14PageCheck {
         val reader=Cp14TableReader
         val injection=reader.labelsFor(reader.INJECTION).mapValues { "000.0" }
         val metering=reader.labelsFor(reader.METERING).mapValues { "010.0" }
-        check(injection.size==26 && metering.size==15)
+        check(injection.size==26 && metering.size==17)
         reader.validatePage(injection,reader.INJECTION)
         reader.validatePage(metering,reader.METERING)
         reader.validatePage(injection-reader.labelsFor(reader.INJECTION).keys.first(),reader.INJECTION)

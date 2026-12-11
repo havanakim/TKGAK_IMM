@@ -243,11 +243,12 @@ class Cp14HistoryActivity : AppCompatActivity() {
                                 if (fields.isNull(key)) "—" else fields.optString(key, "—")))
                         }
                         repeat(5 - keys.size) { values.addView(cell("")) }
-                    } else if (prefix == "S0") {
+                    } else if (prefix == "S0" || prefix == "SB" || prefix == "CT") {
+                        val single = when (prefix) { "S0" -> "S0"; "SB" -> Cp14TableReader.SUCK_BACK; else -> Cp14TableReader.COOL_TIME }
                         values.addView(
                             cell(
-                                if (fields.isNull("S0")) "—" else fields.optString(
-                                    "S0",
+                                if (fields.isNull(single)) "—" else fields.optString(
+                                    single,
                                     "—"
                                 )
                             ).apply {

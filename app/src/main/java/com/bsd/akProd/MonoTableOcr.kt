@@ -46,6 +46,13 @@ class MonoTableOcr(
      */
     val eightChecks = mutableMapOf<String, MutableMap<String, IntArray>>()
 
+    /** The YES/NO marker of the 흘림 방지 "2 : 계량 이후" line, from the first full-photo pass that read it. */
+    private var suckBackMarker: Cp14TableReader.Word? = null
+    private var coolAnchor: Cp14TableReader.Word? = null
+    /** Stand-in 냉각 label placed from the 흘림방지 YES/NO markers, when no pass read the label or the sec stack. */
+    private var coolFromMarkers: Cp14TableReader.Word? = null
+    private val coolRow get() = coolAnchor ?: coolFromMarkers
+
     /** Cells read as cursor cells ([readCursorCell]), held to the stricter filling rule in [decide]. */
     private val cursorKeys = mutableSetOf<String>()
 
@@ -148,8 +155,19 @@ class MonoTableOcr(
             if (page == Cp14TableReader.MIRACON_INJECTION) letterDecimals(it, probes) else it
         }
         log.append("[인식 경로] $pass\n")
-        if (roi.width() < .5f) log.append("[원문] " + text.text.replace("\n", " / ") + "\n")
-        val parsed = Cp14TableReader.read(tokens + anchors.values, page)
+        if (roi.width() < .5f || pass.startsWith("칸별") || pass == "미수집 칸 확대") log.append("[원문] " + text.text.replace("\n", " / ") + "\n")
+        // A re-read strip of the 냉각 시간 row holds no label: the one found on the full photo marks the row.
+        val coolLabel = coolRow?.takeIf { roi.width() < 1f && it.text.contains("각") && tokens.none { t -> t.text.contains("각") } }
+        val parsed = Cp14TableReader.read(tokens + anchors.values + listOfNotNull(coolLabel), page)
+        if (page == Cp14TableReader.METERING && suckBackMarker == null && roi.width() >= .5f)
+            suckBackMarker = Cp14TableReader.suckBackMarker(tokens)
+        if (page == Cp14TableReader.METERING && coolFromMarkers == null && roi.width() >= .5f)
+            coolFromMarkers = Cp14TableReader.coolLabelFromMarkers(tokens)
+        if (page == Cp14TableReader.METERING && roi.width() >= .5f)
+            Cp14TableReader.coolTimeAnchor(tokens)?.let { found ->
+                // A "sec" of the stack beats the Korean label: its strip is narrower and certain to hold both times.
+                if (coolAnchor == null || (coolAnchor!!.text.contains("각") && !found.text.contains("각"))) coolAnchor = found
+            }
         parsed.headers.forEach { anchors.putIfAbsent(it.text, it) }
         // MIRACON-I 사출 has four injection stages and three 보압 stages: stage-5 headers (IP5, IV5, HP5, HT5, IF5) mean the
         // HYUNDAI 5-stage 사출 및 보압 screen.
@@ -231,7 +249,8 @@ class MonoTableOcr(
                     ?.let { beforeZeroCorrection.getOrPut(key) { mutableSetOf() }.add(it) }
                 log.append("[0/3·6 형태 보정] $key : $base -> $slashed\n")
             }
-            val corrected = slashed ?: zeroCheck
+            // 냉각 시간 is never 800 sec or more: a leading 8/9 the glyph checks keep is still the dotted 0 (070.0).
+            val corrected = (slashed ?: zeroCheck)?.let { if (key == Cp14TableReader.COOL_TIME && it.first() in "89") "0" + it.drop(1) else it }
             val cell = if (corrected != null) {
                 zeroCorrected.add(key)
                 beforeZeroCorrection.getOrPut(key) { mutableSetOf() }.add(original.value)
@@ -381,6 +400,10 @@ class MonoTableOcr(
             }.awaitAll()
         }
         lap("칸별 확대 ${cells.size}칸")
+        if (alive() && page == Cp14TableReader.METERING && Cp14TableReader.SUCK_BACK in active) readSuckBack(latin)
+        lap("흘림방지 계량 이후")
+        if (alive() && page == Cp14TableReader.METERING && Cp14TableReader.COOL_TIME in active) readCoolTime(latin)
+        lap("냉각 시간")
         if (alive()) zeroFromRowPeer()
     }
 
@@ -621,6 +644,74 @@ class MonoTableOcr(
      */
     private fun suspect(key: String) =
         candidates[key].orEmpty().keys.let { values -> values.isNotEmpty() && values.all { v -> v.any { it in "689" } } }
+
+    /**
+     * 흘림 방지 설정 "2 : 계량 이후 : YES: 001.0 mm" has no header above it, so [readCell] cannot reach it. When the
+     * passes left it undecided, the strip around where it was read (with the "1 : 계량 이전" line above, whose marker
+     * tells the two lines apart) is enlarged and read again like a missed cell.
+     */
+    private suspend fun readSuckBack(latin: TextRecognizer) {
+        val key = Cp14TableReader.SUCK_BACK
+        if (decide(key)?.value != null) return
+        val words = candidates[key]?.values?.flatMap { it.first.words }.orEmpty()
+        // Around the value as read, or right of its YES/NO marker when no reading of the value parsed.
+        val marker = suckBackMarker
+        val (rawLeft, rawRight) = if (words.isNotEmpty()) {
+            val wide = words.maxOf { it.right } - words.minOf { it.left }
+            (words.minOf { it.left } - wide * 1.4f) to (words.maxOf { it.right } + wide * .4f)
+        } else if (marker != null) {
+            val wide = marker.right - marker.left
+            (marker.left - wide * .2f) to (marker.right + wide * 2.6f)
+        } else return
+        val l = rawLeft.coerceAtLeast(0f); val r = rawRight.coerceAtMost(1f)
+        val box = words.ifEmpty { listOf(marker!!) }
+        val top = box.minOf { it.top }; val bottom = box.maxOf { it.bottom }; val high = bottom - top
+        val t = (top - high * 2.2f).coerceAtLeast(0f); val b = (bottom + high * .5f).coerceAtMost(1f)
+        rereadStrip(l, t, r, b, latin)
+    }
+
+    /**
+     * 냉각 시간 "070.0 034.3 sec" has no header either. When the passes left it undecided, the three stacked sec rows
+     * (계량 지연 / 냉각 / 인트류션) with their numbers are enlarged and read again, so [Cp14TableReader.coolTime] finds
+     * the middle row by its "sec" stack in the strip.
+     */
+    private suspend fun readCoolTime(latin: TextRecognizer) {
+        if (decide(Cp14TableReader.COOL_TIME)?.value != null) return
+        val anchor = coolRow ?: return
+        val high = anchor.bottom - anchor.top
+        val label = anchor.text.contains("각")
+        // Width in glyph heights: the numbers start ~10 heights left of "sec", ~13 right of the label's end.
+        val l = (if (label) anchor.right else anchor.left - high * 12f).coerceAtLeast(0f)
+        val r = (if (label) anchor.right + high * 26f else anchor.right + high * .8f).coerceAtMost(1f)
+        val t = (anchor.top - high * 2.3f).coerceAtLeast(0f); val b = (anchor.bottom + high * 2.3f).coerceAtMost(1f)
+        log.append("[냉각 시간 칸] 기준 ${anchor.text} (${anchor.left},${anchor.top},${anchor.right},${anchor.bottom}) · 영역 $l,$t,$r,$b · 미결정 후보 ${candidates[Cp14TableReader.COOL_TIME]?.keys}\n")
+        rereadStrip(l, t, r, b, latin)
+    }
+
+    private suspend fun rereadStrip(l: Float, t: Float, r: Float, b: Float, latin: TextRecognizer) {
+        val x = (l * image.width).toInt(); val y = (t * image.height).toInt()
+        val w = ((r - l) * image.width).toInt().coerceAtMost(image.width - x)
+        val h = ((b - t) * image.height).toInt().coerceAtMost(image.height - y)
+        if (w * 3 < 32 || h * 3 < 32) return
+        val source = Bitmap.createBitmap(image, x, y, w, h)
+        val enlarged = Bitmap.createScaledBitmap(source, w * 3, h * 3, true)
+        val roi = RectF(x.toFloat() / image.width, y.toFloat() / image.height, (x + w).toFloat() / image.width, (y + h).toFloat() / image.height)
+        try {
+            accept(LcdOcrPipeline.recognize(latin, enlarged), enlarged.width, enlarged.height, roi, "미수집 칸 확대")
+            LcdOcrPipeline.run(
+                source, latin, selected = true, modes = 2,
+                accept = { text, cw, ch, local, pass ->
+                    val mapped = RectF(
+                        roi.left + local.left * roi.width(), roi.top + local.top * roi.height(),
+                        roi.left + local.right * roi.width(), roi.top + local.bottom * roi.height()
+                    )
+                    if (pass == "CLAHE" || pass == "Otsu") accept(text, cw, ch, mapped, "칸별 $pass")
+                },
+                notice = {})
+        } finally {
+            enlarged.recycle(); source.recycle()
+        }
+    }
 
     private suspend fun readCell(anchor: Cp14TableReader.Word, latin: TextRecognizer) {
         val family = { key: String -> if (key == "S0") "IF" else Cp14TableReader.prefix(key) }

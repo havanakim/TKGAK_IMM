@@ -27,7 +27,7 @@ class MeteringPhotoTableTest {
     }
 
     @Test fun meteringScopeExcludesInjectionFields() {
-        assertEquals(15,Cp14TableReader.labelsFor(Cp14TableReader.METERING).size)
+        assertEquals(17,Cp14TableReader.labelsFor(Cp14TableReader.METERING).size)
         assertTrue(runCatching {
             Cp14TableReader.validatePage(mapOf("IP1" to "38"),Cp14TableReader.METERING)
         }.isFailure)

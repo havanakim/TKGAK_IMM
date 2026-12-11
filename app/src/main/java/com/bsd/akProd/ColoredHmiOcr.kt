@@ -198,7 +198,67 @@ object ColoredHmiOcr {
                 stageRows.forEach { row -> val key="${stage}_$row"; choice(key)?.let { values[key]=it; if(it in uncertain[key].orEmpty() && it !in verified[key].orEmpty()) review.add(key) } }
             } finally { enlarged.recycle(); source.recycle(); if(rawSource!==source) rawSource.recycle() }
         }
+        if(page==Cp3TableReader.METERING) readCoolTime(image,korean,latin,log)?.let { (value,region) ->
+            values[Cp3TableReader.COOL_TIME]=value; regions[Cp3TableReader.COOL_TIME]=region
+        }
         log.append("elapsedMs=${android.os.SystemClock.elapsedRealtime()-started}\n")
         return Result(values,regions,log.toString(),review)
+    }
+
+    /**
+     * 계량·흘림방지 screen: the set 냉각시간 (100.0) in the box right of its blue "냉각시간" label; the black box under it
+     * is the running time and stays out. The label is found on the whole photo (Korean OCR), the box right of it is cut
+     * out, enlarged and read several times; a value read at least twice and more often than any other is kept.
+     */
+    private suspend fun readCoolTime(image:Bitmap,korean:TextRecognizer,latin:TextRecognizer,log:StringBuilder):Pair<String,RectF>? {
+        val text=LcdOcrPipeline.recognize(korean,image)
+        val label=text.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+            .filter { Regex("[냉넹]각").containsMatchIn(it.text) }.mapNotNull { it.boundingBox }
+            .map { RectF(it.left.toFloat()/image.width,it.top.toFloat()/image.height,it.right.toFloat()/image.width,it.bottom.toFloat()/image.height) }
+            .singleOrNull() ?: run { log.append("cool-time label not found\n"); return null }
+        val height=label.height()
+        val roi=RectF(label.right,(label.top-height*.6f).coerceAtLeast(0f),(label.right+label.width()*2.4f).coerceAtMost(1f),(label.bottom+height*.6f).coerceAtMost(1f))
+        log.append("cool-time label=${label.toShortString()} strip=${roi.toShortString()}\n")
+        val x=(roi.left*image.width).toInt(); val y=(roi.top*image.height).toInt()
+        val w=(roi.width()*image.width).toInt().coerceAtMost(image.width-x); val h=(roi.height()*image.height).toInt().coerceAtMost(image.height-y)
+        if(w<8 || h<8) return null
+        val source=Bitmap.createBitmap(image,x,y,w,h); val enlarged=Bitmap.createScaledBitmap(source,w*3,h*3,true)
+        val votes=linkedMapOf<String,Int>()
+        fun accept(read:com.google.mlkit.vision.text.Text,cw:Int,ch:Int,local:RectF,pass:String) {
+            // The first number of the strip: the set box comes before "Sec".
+            val element=read.textBlocks.flatMap { it.lines }.flatMap { it.elements }.sortedBy { it.boundingBox?.left ?: 0 }
+                .firstOrNull { Regex("\\d{1,3}\\.\\d").matches(OcrNumericGlyphs.canonical(it.text.replace(',','.'))) } ?: return
+            val raw=OcrNumericGlyphs.canonical(element.text.replace(',','.'))
+            // This font's 0 is dotted and is read as 8 (100.0 as 188.0): the glyphs' own pixels settle it, as in the table.
+            val fixed=element.boundingBox?.let { b ->
+                ColorZeroGlyph.correct(image,
+                    roi.left+(local.left+b.left.toFloat()/cw*local.width())*roi.width(),
+                    roi.top+(local.top+b.top.toFloat()/ch*local.height())*roi.height(),
+                    roi.left+(local.left+b.right.toFloat()/cw*local.width())*roi.width(),
+                    roi.top+(local.top+b.bottom.toFloat()/ch*local.height())*roi.height(), raw)
+            }
+            val value=Cp3TableReader.number(fixed ?: raw) ?: return
+            votes[value]=(votes[value] ?: 0)+1; log.append("cool-time $pass=$raw${if(fixed!=null) " -> $fixed" else ""}\n")
+        }
+        try {
+            // The whole-photo Korean reading already holds the strip's words.
+            text.textBlocks.flatMap { it.lines }.flatMap { it.elements }.filter { e -> e.boundingBox?.let { b ->
+                b.left.toFloat()/image.width>=roi.left && b.right.toFloat()/image.width<=roi.right &&
+                    b.centerY().toFloat()/image.height in roi.top..roi.bottom } == true }.takeIf { it.isNotEmpty() }?.let { strip ->
+                val whole=object { val blocks=strip }
+                val first=whole.blocks.sortedBy { it.boundingBox!!.left }.firstOrNull { Regex("\\d{1,3}\\.\\d").matches(OcrNumericGlyphs.canonical(it.text.replace(',','.'))) }
+                if(first!=null) {
+                    val b=first.boundingBox!!; val raw=OcrNumericGlyphs.canonical(first.text.replace(',','.'))
+                    val fixed=ColorZeroGlyph.correct(image,b.left.toFloat()/image.width,b.top.toFloat()/image.height,b.right.toFloat()/image.width,b.bottom.toFloat()/image.height,raw)
+                    Cp3TableReader.number(fixed ?: raw)?.let { votes[it]=(votes[it] ?: 0)+1; log.append("cool-time photo-korean=$raw${if(fixed!=null) " -> $fixed" else ""}\n") }
+                }
+            }
+            accept(LcdOcrPipeline.recognize(latin,enlarged),enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"original")
+            accept(LcdOcrPipeline.recognize(korean,enlarged),enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"korean")
+            LcdOcrPipeline.run(source,latin,selected=true,modes=2,accept=::accept,notice={})
+        } finally { enlarged.recycle(); source.recycle() }
+        val ranked=votes.entries.sortedByDescending { it.value }
+        val top=ranked.firstOrNull()?.takeIf { it.value>=2 && (ranked.getOrNull(1)?.value ?: 0)<it.value } ?: return null
+        return top.key to roi
     }
 }

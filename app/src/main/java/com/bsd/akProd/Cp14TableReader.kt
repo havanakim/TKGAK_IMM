@@ -26,13 +26,22 @@ object Cp14TableReader {
     private val miraconInjectionPrinted = mapOf(
         "IF4" to "S4", "IF3" to "S3", "IF2" to "S2", "IF1" to "S1", "HT3" to "IHT"
     )
-    val stages = listOf("IF", "S0", "IP", "IV", "HP", "HT", "S", "RV", "BP")
+    /** 계량·배압 및 흘림방지 (S5~S1 screen): "흘림 방지 설정 2 : 계량 이후 : YES: 001.0 mm" — the journal's 흘림방지 위치. */
+    const val SUCK_BACK = "SB2"
+    /** 계량·배압 및 흘림방지: "냉각 시간 065.0 021.5 sec" — the left (set) value, the journal's 공정조건 냉각. */
+    const val COOL_TIME = "CT_COOL"
+    /** 냉각 시간 and 흘림방지 위치 are filled in with one decimal, as printed (065.0 → 65.0, 001.0 → 1.0). */
+    fun shown(key: String, value: String) = if (key == COOL_TIME || key == SUCK_BACK)
+        value.toBigDecimalOrNull()?.setScale(1, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: value else value
+    val stages = listOf("IF", "S0", "IP", "IV", "HP", "HT", "S", "RV", "BP", "SB", "CT")
     val miraconStages = listOf("MBP", "MR", "MS")
     val blankAllowed = emptySet<String>()
     val groups = linkedMapOf(
         "IF" to "사출 위치 설정 (mm)", "S0" to "사출 시작 위치 설정 (mm)",
         "IP" to "사출 압력 (kg/cm²)", "IV" to "사출 속도 (%)", "HP" to "보압 압력 (kg/cm²)",
         "HT" to "보압 시간 (sec)", "S" to "계량 위치 (mm)", "RV" to "계량 속도 (%)", "BP" to "배압 (kg/cm²)",
+        "SB" to "흘림방지 위치 (mm)",
+        "CT" to "냉각 시간 (sec)",
         "MBP" to "배압 (kg/cm²)", "MR" to "계량 속도 (%)", "MS" to "계량 위치 (mm)"
     )
     /** MIRACON keys carry an M prefix so they never mix with the S5~S1 screen; text is as printed. */
@@ -45,6 +54,8 @@ object Cp14TableReader {
     val labels = linkedMapOf<String, String>().apply {
         groups.forEach { (prefix, title) ->
             if (prefix == "S0") put("S0", "S0 · $title")
+            else if (prefix == "SB") put(SUCK_BACK, "계량 이후 · $title")
+            else if (prefix == "CT") put(COOL_TIME, "설정 · $title")
             else if (prefix in miraconStages) miraconKeys.filterKeys { prefix(it) == prefix }
                 .forEach { (key, printed) -> put(key, "$printed · $title") }
             else for (stage in 5 downTo 1) put("$prefix$stage", "$prefix$stage · $title")
@@ -66,7 +77,7 @@ object Cp14TableReader {
         for (prefix in listOf("HP", "HT")) for (stage in 3 downTo 1) add("$prefix$stage")
     }
 
-    fun prefix(key: String) = if (key == "S0") "S0" else key.dropLast(1)
+    fun prefix(key: String) = if (key == "S0") "S0" else if (key == COOL_TIME) "CT" else key.dropLast(1)
     private fun rowFamily(key: String) = if (prefix(key) in setOf("IF", "S0")) "IF" else prefix(key)
 
     /** A slanted row must use the next header in its own column, not the leftmost next-row header. */
@@ -82,7 +93,7 @@ object Cp14TableReader {
     fun stageName(prefix: String) = groups.getValue(prefix)
     fun prefixes(page: String): Set<String> = when (page) {
         INJECTION -> setOf("IF", "S0", "IP", "IV", "HP", "HT")
-        METERING -> setOf("S", "RV", "BP")
+        METERING -> setOf("S", "RV", "BP", "SB", "CT")
         MIRACON -> miraconStages.toSet()
         PB_INJECTION -> setOf("IF", "IP", "IV", "HP", "HT")
         PB_METERING -> setOf("S", "RV", "BP")
@@ -304,7 +315,96 @@ object Cp14TableReader {
                 ?: return@forEach
             output[code] = Cell(value, row)
         }
+        if (page == METERING) suckBackAfter(words)?.let { output[SUCK_BACK] = it }
+        if (page == METERING) coolTime(words)?.let { output[COOL_TIME] = it }
         return Result(output, anchors.keys.map { prefix(it) }.toSet(), anchors.values.toList(), miraconHeaders)
+    }
+
+    private val yesNo = Regex("^(YES|YE5|VES|NO|N0)[:;]?$")
+
+    /**
+     * 흘림 방지 설정 "2 : 계량 이후 : YES: 001.0 mm": the number right of the second YES/NO marker (the first is
+     * "1 : 계량 이전 : NO: 000.0 mm" one line above, at about the same x), or right of a marker on the line of "이후"
+     * when the other marker was not read. The number is the first one right of the marker on its line.
+     */
+    internal fun suckBackAfter(words: List<Word>): Cell? {
+        val marker = suckBackMarker(words) ?: return null
+        val row = words.filter {
+            it !== marker && it.left > marker.right - marker.height * .3f && it.left < marker.right + marker.height * 4 &&
+                abs(it.y - marker.y) < marker.height * .65f && (number(OcrNumericGlyphs.canonical(it.text)) != null ||
+                    it.text.trim() == "." || number(OcrNumericGlyphs.canonical(it.text.trim().removeSuffix("."))) != null)
+        }.sortedBy { it.left }
+        // The printed value only: neighbouring pieces with no wide gap ("901." "0" read apart).
+        val value = mutableListOf<Word>()
+        for (word in row) {
+            if (value.isNotEmpty() && word.left - value.last().right > word.height) break
+            value += word
+        }
+        if (value.isEmpty()) return null
+        return number(OcrNumericGlyphs.canonical(value.joinToString("") { it.text }))?.let { Cell(it, value) }
+    }
+
+    /** The YES/NO marker of the "2 : 계량 이후" line (see [suckBackAfter]). */
+    internal fun suckBackMarker(words: List<Word>): Word? {
+        val markers = words.filter { yesNo.matches(it.text.uppercase().replace(" ", "")) }.sortedBy { it.y }
+        return markers.firstOrNull { lower ->
+            markers.any { upper ->
+                upper !== lower && upper.y < lower.y && lower.y - upper.y < lower.height * 2.5f &&
+                    abs(upper.right - lower.right) < lower.height * 3
+            } || words.any { it.text.contains("이후") && it.x < lower.left && abs(it.y - lower.y) < lower.height }
+        }
+    }
+
+    private fun numeric(word: Word) = number(OcrNumericGlyphs.canonical(word.text)) != null
+
+    /**
+     * "냉각 시간   065.0   021.5   sec": the left number (the set time; the right one is the running time). The row is
+     * found by its Korean label, or as the middle of the three stacked "sec" rows (계량 지연 시간 / 냉각 시간 / 인트류션)
+     * when only Latin text was read; then the row must show both numbers left of its "sec".
+     */
+    /** The "sec" of the 냉각 시간 row, else its Korean label: where [coolTime]'s strip is re-read when it went undecided. */
+    internal fun coolTimeAnchor(words: List<Word>): Word? =
+        coolSecStack(words) ?: words.firstOrNull { Regex("[냉넹]각").containsMatchIn(it.text) }
+
+    /**
+     * When neither the label nor the "sec" stack was read: the 냉각 시간 row is four lines above "2 : 계량 이후"
+     * (냉각 / 인트류션 / 흘림 방지 설정 / 1 : 계량 이전 / 2 : 계량 이후), the line pitch being the gap between the
+     * two YES/NO markers. A stand-in label is placed there, ending at the markers' right edge (left of both times).
+     */
+    internal fun coolLabelFromMarkers(words: List<Word>): Word? {
+        val lower = suckBackMarker(words) ?: return null
+        val upper = words.filter { yesNo.matches(it.text.uppercase().replace(" ", "")) }.filter {
+            it !== lower && it.y < lower.y && lower.y - it.y < lower.height * 2.5f && abs(it.right - lower.right) < lower.height * 3
+        }.maxByOrNull { it.y } ?: return null
+        val pitch = lower.y - upper.y
+        if (pitch < lower.height * .8f) return null
+        val shift = pitch * 4
+        return Word("냉각", lower.left - lower.height * 6, lower.top - shift, lower.right, lower.bottom - shift)
+    }
+
+    private fun coolSecStack(words: List<Word>): Word? {
+        val secs = words.filter { it.text.trim().lowercase().matches(Regex("s[e3]c")) }.sortedBy { it.y }
+        return secs.windowed(3).firstOrNull { (a, b, c) ->
+            abs(a.x - b.x) < b.height * 2 && abs(c.x - b.x) < b.height * 2 &&
+                b.y - a.y in b.height * .8f..b.height * 2.5f && c.y - b.y in b.height * .8f..b.height * 2.5f
+        }?.get(1)
+    }
+
+    internal fun coolTime(words: List<Word>): Cell? {
+        fun sameRow(a: Word, b: Word) = abs(a.y - b.y) < maxOf(a.height, b.height) * .65f
+        // Both times read in the printed layout (065.0 021.5): with one missing, the one left would be the running
+        // time; "870" for 070.0 is no reading of either.
+        fun printed(word: Word) = Regex("\\d{3}\\.\\d").matches(OcrNumericGlyphs.canonical(word.text))
+        // The dotted 0 of this font reads as 8 (070.0 as 870.0); a cooling time is never 800 sec or more.
+        fun left(row: List<Word>) = row.sortedBy { it.left }.takeIf { it.size == 2 && it.all(::printed) }
+            ?.first()?.let { word ->
+                val digits = OcrNumericGlyphs.canonical(word.text).let { if (it.startsWith("8") || it.startsWith("9")) "0" + it.drop(1) else it }
+                Cell(number(digits)!!, listOf(word))
+            }
+        val label = words.firstOrNull { Regex("[냉넹]각").containsMatchIn(it.text) }
+        if (label != null) return left(words.filter { it.left > label.right && sameRow(it, label) && numeric(it) })
+        val middle = coolSecStack(words) ?: return null
+        return left(words.filter { it.right < middle.left && sameRow(it, middle) && numeric(it) })
     }
 
     /** Fixed digit layout printed on the HYUNDAI 사출 및 보압 screen (e.g. 041.0, 076, 27.0, 000, 035.0). */
@@ -312,7 +412,7 @@ object Cp14TableReader {
         "IF" to Regex("\\d{3}\\.\\d"), "S0" to Regex("\\d{3}\\.\\d"), "IP" to Regex("\\d{3}"),
         "IV" to Regex("\\d{2}\\.\\d"), "HP" to Regex("\\d{3}"), "HT" to Regex("\\d{3}\\.\\d"),
         // 계량·배압 화면: 010.0 / 24.0 / 20
-        "S" to Regex("\\d{3}\\.\\d"), "RV" to Regex("\\d{2}\\.\\d"), "BP" to Regex("\\d{2,3}"),
+        "S" to Regex("\\d{3}\\.\\d"), "RV" to Regex("\\d{2}\\.\\d"), "BP" to Regex("\\d{2,3}"), "SB" to Regex("\\d{3}\\.\\d"), "CT" to Regex("\\d{3}\\.\\d"),
         // MIRACON-I: BP 03, R 60.0 / SB.SPEED 40.0, S6~S0 010.0 and SB 06.0
         "MBP" to Regex("\\d{2,3}"), "MR" to Regex("\\d{2}\\.\\d"), "MS" to Regex("\\d{2,3}\\.\\d")
     )

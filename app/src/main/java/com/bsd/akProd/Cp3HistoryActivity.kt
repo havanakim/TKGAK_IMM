@@ -158,6 +158,14 @@ class Cp3HistoryActivity : AppCompatActivity() {
                     }
                     table.addView(values)
                 }
+                if(recordPage==Cp3TableReader.METERING) {
+                    // 냉각시간 sits beside the table on the screen and has one value (saved as CT_COOL).
+                    val saved=Cp3TableReader.storedKey(Cp3TableReader.COOL_TIME)
+                    table.addView(TableRow(this@Cp3HistoryActivity).apply {
+                        addView(cell(Cp3TableReader.stageName(Cp3TableReader.COOL)))
+                        addView(cell("$saved\n"+if(fields.isNull(saved)) "—" else fields.optString(saved,"—")+" sec"))
+                    })
+                }
                 dataView.addView(table)
             } catch(e: Exception) { notice.text="조회 실패: "+(e.message ?: "저장자료를 확인하세요.") }
             finally { busy=false }

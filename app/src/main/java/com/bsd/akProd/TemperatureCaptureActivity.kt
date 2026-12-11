@@ -72,8 +72,8 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         val machine = intent.getStringExtra(CpvcJournalActivity.MACHINE_NO).orEmpty()
         panel.addView(TextView(this).apply {
             text = listOfNotNull(machine.takeIf(String::isNotBlank)?.let { "${it}호기" },
-                if (color) "컬러 HMI 온도 화면: 현재온도 줄(Nozzle·H4~H1·Oil 위)을 읽습니다."
-                else "현대 온도 설정 화면: 히터 현재 온도와 작동유 현재 온도를 읽습니다.").joinToString(" · ")
+                if (color) "컬러 HMI 온도 화면: 현재온도 줄(Nozzle·H4~H1·Oil 위)을 읽습니다. Oil → 유온온도"
+                else "현대 온도 설정 화면: 히터 현재 온도와 작동유 현재 온도를 읽습니다. 작동유 → 유온온도").joinToString(" · ")
             textSize = 14f
             setPadding(0, dp(4), 0, dp(8))
         })
@@ -250,6 +250,6 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         const val MONO = "mono"
         private val HMI_INK = Color.rgb(0xE6, 0x51, 0x00)
         private val labels = linkedMapOf("NH" to "노즐(NH)", "H4" to "H4", "H3" to "H3", "H2" to "H2", "H1" to "H1",
-            TemperatureReader.OIL to "유온")
+            TemperatureReader.OIL to "유온온도")
     }
 }

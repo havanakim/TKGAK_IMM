@@ -180,7 +180,7 @@ open class Cp3Activity : AppCompatActivity() {
             }
         }
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
-        Cp3TableReader.stagesFor(recordPage).forEach { stage ->
+        Cp3TableReader.groupsFor(recordPage).forEach { stage ->
             label(Cp3TableReader.stageName(stage), 20f)
             val grid = registrationLayout.fieldGrid()
             activeLabels().filterKeys { it.startsWith(stage + "_") }
@@ -464,7 +464,7 @@ open class Cp3Activity : AppCompatActivity() {
                 photo.ocr=result.details
                 result.values.filterKeys { it !in disabledFields() }.forEach { (key,value) ->
                     val input=fields[key] ?: return@forEach
-                    if(input.text.isBlank()) { input.setText(value); input.error=if(key in result.review) "화면 줄무늬로 0·8·9 확인이 필요합니다." else null }
+                    if(input.text.isBlank()) { input.setText(if(key==Cp3TableReader.COOL_TIME) value.toBigDecimal().setScale(1,java.math.RoundingMode.HALF_UP).toPlainString() else value); input.error=if(key in result.review) "화면 줄무늬로 0·8·9 확인이 필요합니다." else null }
                     else if(Cp3TableReader.number(input.text.toString())!=value) input.error="추가 사진의 값 ${value}과 다릅니다. 확인하세요."
                 }
                 disabledFields().forEach { fields[it]?.apply { setText(""); isEnabled=false } }

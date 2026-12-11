@@ -653,7 +653,7 @@ class Cp14Activity : AppCompatActivity() {
                     if (absent[key]?.isChecked == true) input.error =
                         "사진에서 ${chosen.value}이 인식되었습니다. 표시 없음을 확인하세요."
                     else if (current.isBlank()) {
-                        input.setText(chosen.value)
+                        input.setText(Cp14TableReader.shown(key, chosen.value))
                         input.error =
                             if (decision.pressureAgreement != null) "압력 칸의 확대 인식이 일치했습니다. 사진과 값을 확인하세요."
                             else if (key in ocr.zeroCorrected) "사진의 0/8/9 형태를 보정했습니다. 값을 확인하세요."
@@ -661,7 +661,7 @@ class Cp14Activity : AppCompatActivity() {
                     } else if (key in ocr.zeroCorrected && (Cp14TableReader.number(current)
                             ?.let { it in ocr.beforeZeroCorrection[key].orEmpty() } == true)
                     ) {
-                        input.setText(chosen.value)
+                        input.setText(Cp14TableReader.shown(key, chosen.value))
                         input.error = "사진의 0/8/9 형태로 재보정했습니다. 값을 확인하세요."
                     } else if (Cp14TableReader.number(current) != chosen.value) {
                         input.error = "추가 사진의 값 ${chosen.value}과 기존 값이 다릅니다. 직접 확인하세요."
