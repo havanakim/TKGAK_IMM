@@ -14,9 +14,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -43,7 +41,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
     private val color get() = intent.getStringExtra("screenType") == COLOR
     private val latin by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val korean by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
-    private lateinit var preview: ImageView
+    private lateinit var preview: CaptureRegionView
     private lateinit var status: TextView
     private val inputs = linkedMapOf<String, EditText>()
     private var cameraUri: Uri? = null
@@ -64,7 +62,8 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding / 2, padding, padding)
         }
-        setContentView(ScrollView(this).apply { addView(panel) })
+        // Like the other HMI capture screens: on a wide screen the photo on the left, the read values on the right.
+        val layout = CaptureRegistrationLayout(this, panel)
         panel.addView(TextView(this).apply {
             text = "${if (color) "온도(c)" else "온도(m)"} · 수치 추출 (v${BuildConfig.VERSION_NAME})"
             textSize = 22f
@@ -97,11 +96,10 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, dp(8))
             panel.addView(this)
         }
-        preview = ImageView(this).apply {
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            maxHeight = dp(360)
-            panel.addView(this, LinearLayout.LayoutParams(-1, -2))
+        preview = CaptureRegionView(this).apply {
+            isEnabled = false
+            contentDescription = "온도 화면 사진"
+            layout.addPreview(this)
         }
         val grid = LinearLayout(this).apply {
             setPadding(0, dp(12), 0, dp(4))
@@ -177,7 +175,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             var image: Bitmap? = null
             try {
                 image = withContext(Dispatchers.IO) { decode(uri) }
-                preview.setImageBitmap(image)
+                preview.bitmap = image
                 val read = TemperatureOcr(image, color).read(latin, korean = if (color) null else korean)
                 if (read.isEmpty()) {
                     status.text = "온도 화면의 ${if (color) "Nozzle·H4~H1·Oil" else "NH·H4~H1"} 머리글이나 현재 온도를 찾지 못했습니다. " +

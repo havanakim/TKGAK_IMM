@@ -99,7 +99,7 @@ open class Cp3Activity : AppCompatActivity() {
             })"
         )
         label("전체 사진 또는 좌측/우측 확대 사진을 추가하면 같은 건에 값을 모읍니다. 동일 시점의 설정 화면만 함께 등록하세요.")
-        label(if(recordPage==Cp3TableReader.METERING) "계량 1→2→3→4→5: 압력·속도·위치·배압 / 흘림방지1: 압력·속도·위치. 표시 없는 배압은 입력할 수 없습니다."
+        label(if(recordPage==Cp3TableReader.METERING) "계량 1→2→3→4→5: 압력·속도·위치·배압 / 흘림방지1·2: 압력·속도·위치. 표시 없는 배압은 입력할 수 없습니다."
             else "보압 3→2→1: 압력·속도·시간 / 사출 5→4→3→2→1: 압력·속도·시간·위치")
         label("사출기 호기 · 차수")
         machine = MachineNoPicker(this, 23500).also { picker ->

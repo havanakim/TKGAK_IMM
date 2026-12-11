@@ -68,7 +68,8 @@ object ColoredHmiOcr {
             val (box,recognized)=indexed.value
             val stage=recognized ?: if(fullGrid) expected[indexed.index] else offset?.let { expected.getOrNull(indexed.index+it) } ?: continue
             if(stage !in Cp3TableReader.stagesFor(page)) continue
-            val stageRows=rows.filter { "${stage}_$it" !in Cp3TableReader.disabledFor(page) }
+            // 흘림방지2 shows four cells (its last, the current pressure, sits on the 배압 row); only P·S·위치 are kept.
+            val stageRows=if(stage=="SUCKBACK_2") rows else rows.filter { "${stage}_$it" !in Cp3TableReader.disabledFor(page) }
             val count=stageRows.size
             val roi=RectF(box.left,box.bottom+.08f*box.height(),box.right,(box.bottom+box.height()*5.7f).coerceAtMost(1f))
             val rawSource=crop(roi); val source=LcdOcrPipeline.smoothDisplay(rawSource); val enlarged=Bitmap.createScaledBitmap(source,source.width*2,source.height*2,true)

@@ -208,6 +208,12 @@ class CpvcJournalActivity : AppCompatActivity() {
                 if (key in textKeys) textFields.put(target, true)
             }
         }
+        // 흘림방지 위치: 흘림방지2 위치 − 계량5 위치 (S5), both from the 계량·흘림방지(c) screen.
+        suckBackPosition(measurements)?.let {
+            measurements.put(SUCK_BACK_POSITION, it)
+            labels.put(SUCK_BACK_POSITION, "흘림방지 위치 (mm)")
+            sourceFields[1].put(SUCK_BACK_POSITION)
+        }
         draft.put("sourceMeasurementCount", count)
         return draft
     }
@@ -1751,6 +1757,13 @@ class CpvcJournalActivity : AppCompatActivity() {
         private val setPointColumns = TemperatureReader.keys.toSet()
         /** Form key of the 이전값 shown while the journal was written: AKEP's date/time/cycle/measurements + found. */
         private const val PREVIOUS_VALUES = "previousValues"
+        /** 흘림방지 위치 (mm): 흘림방지2 위치 − 계량5 위치. */
+        internal const val SUCK_BACK_POSITION = "SUCKBACK_POS"
+        internal fun suckBackPosition(measurements: JSONObject): String? {
+            val suckBack = measurements.optString("SUCKBACK_2_POSITION").toBigDecimalOrNull() ?: return null
+            val meter = measurements.optString("S5").toBigDecimalOrNull() ?: return null
+            return suckBack.subtract(meter).stripTrailingZeros().toPlainString()
+        }
         private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
@@ -1793,7 +1806,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         // Stored under IT1..IT5, but the AKEP form heads these columns IP5..IP1.
         private val timeColumns = stageColumns("IT").mapValues { (key, _) -> key.replaceFirst("IT", "IP") }
         private val extraTopColumns = linkedMapOf(
-            "ROBOT_DWELL" to "직교체류시간 (초)", "REMAIN_DIST" to "잔량거리 (mm)", "HUMIDITY" to "습도 (%)")
+            "ROBOT_DWELL" to "직교체류시간 (초)", "REMAIN_DIST" to "잔량거리 (mm)", "HUMIDITY" to "습도 (%)",
+            SUCK_BACK_POSITION to "흘림방지 위치 (mm)")
         private val extraBottomColumns = linkedMapOf(
             "OIL_TEMP" to "유온온도 (℃)", "MATERIAL" to "원료명", "ROOM_TEMP" to "온도 (℃)")
         private val weightRows = listOf(

@@ -8,8 +8,8 @@ object Cp3TableReader {
     const val METERING="METERING_BACK_PRESSURE"
     /** The screen page for a stored SCREEN_TYPE; a record without one is the 사출/보압 page. */
     fun pageOf(stored: String?)=if(stored==METERING) METERING else INJECTION
-    val meteringStages=listOf("SUCKBACK_1")+(1..5).map { "METER_$it" }
-    val disabledMeteringFields=setOf("SUCKBACK_1_BACK_PRESSURE")
+    val meteringStages=listOf("SUCKBACK_1")+(1..5).map { "METER_$it" }+"SUCKBACK_2"
+    val disabledMeteringFields=setOf("SUCKBACK_1_BACK_PRESSURE","SUCKBACK_2_BACK_PRESSURE")
     val disabledInjectionFields=setOf("HOLD_3_SPEED","HOLD_2_SPEED","HOLD_3_POSITION","HOLD_2_POSITION","HOLD_1_POSITION")
     fun disabledFor(page: String)=if(page==METERING) disabledMeteringFields else disabledInjectionFields
     val meteringRows=linkedMapOf("PRESSURE" to "압력 (kgf/cm²)","SPEED" to "속도 (%)","POSITION" to "위치 (mm)","BACK_PRESSURE" to "배압 (kgf/cm²)")
@@ -71,7 +71,7 @@ object Cp3TableReader {
         val metering=page==METERING
         val labels=labelsFor(page)
         val rowLabels=rowsFor(page)
-        val headerPattern=Regex(if(metering) "^(계량[12345]|흘림방지1)$" else "^(보압[123]|사출[12345])$")
+        val headerPattern=Regex(if(metering) "^(계량[12345]|흘림방지[12])$" else "^(보압[123]|사출[12345])$")
         val headers=mutableListOf<Header>()
         words.forEach { first ->
             // Korean and the stage number are often separate OCR elements.
