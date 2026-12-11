@@ -817,7 +817,8 @@ class CpvcJournalActivity : AppCompatActivity() {
     }
 
     private fun loadPrevious(machine: String, date: String, item: String, spec: String, requestId: String,
-                             id: Long?, notice: TextView, showValues: (JSONObject?) -> Unit) {
+                             id: Long?, notice: TextView, akepOnly: Boolean = false,
+                             showValues: (JSONObject?) -> Unit) {
         previousJob?.cancel()
         showValues(null)
         if (machine.isBlank() || !validDate(date) || item.isBlank() || spec.isBlank()) {
@@ -827,6 +828,21 @@ class CpvcJournalActivity : AppCompatActivity() {
         notice.text = "이전값 조회 중…"
         previousJob = lifecycleScope.launch {
             delay(250)
+            if (akepOnly) {
+                // 등록·수정 화면: 이전값은 AKEP 서버(TB_CPVC_INJECTION_LOG)의 같은 호기·품목·규격 최근 기록만 씁니다.
+                val remote = withContext(Dispatchers.IO) {
+                    runCatching { JournalPreviousValues.fromAkep(machine, date, item, spec, requestId) }
+                }
+                if (remote.exceptionOrNull() is CancellationException) throw remote.exceptionOrNull()!!
+                val prior = remote.getOrNull()
+                notice.text = when {
+                    prior != null -> "이전값 (AKEP) · ${prior.optString("date").replace('-', '/')} ${prior.optString("time")}"
+                    remote.isFailure -> "AKEP 이전값 조회에 실패했습니다. 네트워크 연결을 확인하세요."
+                    else -> "AKEP에 같은 호기·품목·규격의 이전 일지가 없습니다."
+                }
+                showValues(prior)
+                return@launch
+            }
             try {
                 val (prior, origin, serverError) = withContext(Dispatchers.IO) {
                     val local = store.previous(owner, machine, date, item, spec, id)
@@ -1385,7 +1401,8 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         fun refreshPrevious() {
             loadPrevious(fields.getValue("machine")(), fields.getValue("date")(), fields.getValue("item")(),
-                fields.getValue("spec")(), original.optString("requestId"), id, previousStatus, ::showPrevious)
+                fields.getValue("spec")(), original.optString("requestId"), id, previousStatus,
+                akepOnly = true, showValues = ::showPrevious)
         }
         lookupInputs.forEach { it.doAfterTextChanged { refreshPrevious() } }
         machineSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
