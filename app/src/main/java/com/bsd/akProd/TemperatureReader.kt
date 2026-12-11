@@ -9,6 +9,25 @@ import kotlin.math.abs
  */
 object TemperatureReader {
     val keys = listOf("NH", "H4", "H3", "H2", "H1")
+    /** Journal key of the oil temperature (유온온도): 작동유 on the HYUNDAI screen, Oil on the colored one. */
+    const val OIL = "OIL_TEMP"
+
+    /** The 작동유 header (Korean OCR) at the right of the HYUNDAI screen; the glare often eats its first letter. */
+    fun oilHeader(korean: List<Cp14TableReader.Word>): Cp14TableReader.Word? =
+        korean.firstOrNull { w -> w.text.replace(" ", "").let { "작동유" in it || it.endsWith("동유") } }
+
+    /**
+     * 작동유 현재 온도: the first number under its header (the 경보 상태 cell above it shows OK / —, not a number),
+     * e.g. 018 over the 설정 온도 25.
+     */
+    fun readOil(header: Cp14TableReader.Word, words: List<Cp14TableReader.Word>): Cp14TableReader.Word? {
+        val width = (header.right - header.left).coerceAtLeast(header.height * 2)
+        return words.filter {
+            it.text.trim().matches(Regex("[0-9OoBSIl|]{2,4}")) && abs(it.x - header.x) < width * .8f &&
+                it.top > header.bottom && it.y < header.bottom + header.height * 8 &&
+                Cp14TableReader.number(OcrNumericGlyphs.canonical(it.text)) != null
+        }.minByOrNull { it.y }
+    }
 
     private fun code(text: String): String? {
         val t = text.uppercase().replace(Regex("[\\s:.]"), "")

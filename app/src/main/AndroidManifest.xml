@@ -41,6 +41,9 @@
         <activity
             android:name=".Cp14HistoryActivity"
             android:exported="false" />
+        <activity
+            android:name=".TemperatureCaptureActivity"
+            android:exported="false" />
 
         <activity
             android:name=".CpvcJournalActivity"

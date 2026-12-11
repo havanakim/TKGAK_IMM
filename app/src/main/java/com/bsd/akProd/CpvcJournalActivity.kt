@@ -63,6 +63,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
         result.data?.getStringExtra(CAPTURE_REQUEST_ID)?.takeIf { result.resultCode == RESULT_OK }?.let(::showCapture)
+        result.data?.getStringExtra(TemperatureCaptureActivity.VALUES)?.takeIf { result.resultCode == RESULT_OK }?.let {
+            applyTemperature(JSONObject(it), result.data?.getStringExtra(TemperatureCaptureActivity.SCREEN).orEmpty())
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -242,6 +245,36 @@ class CpvcJournalActivity : AppCompatActivity() {
      * [form] with the values of [capture]: extracted measurements and HMI fields replace what is there (they are
      * orange again, no longer "typed"); 품목·규격·캐비티·특이사항 are only filled when empty. 작성일·호기 stay.
      */
+    /**
+     * 현재 온도 from the 온도(c)/(m) screen into the open form: 사출부 온도 NH·H4~H1 and 유온온도, shown in the HMI color
+     * ("temperatureFields") until changed by hand.
+     */
+    private fun applyTemperature(values: JSONObject, screen: String) {
+        val state = Bundle().also(saveScreen)
+        val saved = state.getString("form") ?: return
+        if (listOf("pendingSelection", "sourceSelection", "detail").any(state::getBoolean)) return
+        val id = state.getLong("id").takeIf { it > 0 }
+        val form = JSONObject(saved)
+        val measurements = form.optJSONObject("measurements") ?: JSONObject().also { form.put("measurements", it) }
+        val setpoints = form.optJSONObject(SET_POINTS) ?: JSONObject().also { form.put(SET_POINTS, it) }
+        val keys = values.keys().asSequence().toList()
+        // 현재 온도 → measurements (실측값); 설정온도 (SP_NH …, colored screen) → the s.p row.
+        keys.forEach { key ->
+            if (key.startsWith(ColorTemperatureReader.SET_POINT)) {
+                setpoints.put(key.removePrefix(ColorTemperatureReader.SET_POINT), values.getString(key))
+            } else measurements.put(key, values.getString(key))
+        }
+        val typed = form.optJSONArray("typedFields")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty() - keys.toSet()
+        form.put("typedFields", JSONArray(typed))
+        val hmi = form.optJSONArray("temperatureFields")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty()
+        form.put("temperatureFields", JSONArray((hmi + keys).distinct()))
+        editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true)
+        val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온")
+        fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let { names[it] ?: it } +
+            if (key.startsWith(ColorTemperatureReader.SET_POINT)) " s.p" else ""
+        status.text = "$screen 온도를 반영했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
+    }
+
     private fun mergeCapture(form: JSONObject, capture: JSONObject): JSONObject {
         val merged = JSONObject(form.toString())
         fun objectOf(name: String) = merged.optJSONObject(name) ?: JSONObject().also { merged.put(name, it) }
@@ -631,11 +664,17 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         fun valueRows(title: String, columns: Map<String, String>, bands: List<Pair<String?, Int>> = emptyList()) {
             val headings = sheetHeader(sheet, title, columns, bands)
+            // s.p row (사출부 온도 설정온도) above 이전값, as on the paper form.
+            val setpoints = form.optJSONObject(SET_POINTS) ?: JSONObject()
+            val sp = if (columns.keys.any { it in setPointColumns }) sheet.row().also { sheet.text(it, "s.p") } else null
             val prior = sheet.row()
             sheet.text(prior, "이전값")
             val actual = sheet.row()
             sheet.text(actual, "실측값")
             for (key in columns.keys) {
+                if (sp != null) {
+                    if (key in setPointColumns) show(sp, setpoints.optString(key)) else sheet.text(sp, "", 1, Color.WHITE, false)
+                }
                 previous[key] = sheet.text(prior, "—", fill = JournalEntrySheet.previous, bold = false)
                 show(actual, value(key))
                 placed += key
@@ -643,6 +682,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val remaining = 15 - columns.size
             if (remaining > 0) {
                 sheet.text(headings, "", remaining)
+                if (sp != null) sheet.text(sp, "", remaining, Color.WHITE, false)
                 sheet.text(prior, "", remaining, JournalEntrySheet.previous, false)
                 sheet.text(actual, "", remaining, Color.WHITE, false)
             }
@@ -775,6 +815,10 @@ class CpvcJournalActivity : AppCompatActivity() {
             Triple("CP사출/보합(m)", if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java, ""),
             Triple("CP계량/배압(m)", if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java,
                 Cp14TableReader.METERING)
+        ) + if (history) emptyList() else listOf(
+            // 온도 screens fill the open form directly (사출부 온도 NH·H4~H1, 유온온도); they keep no capture history.
+            Triple("온도(c)", TemperatureCaptureActivity::class.java, TemperatureCaptureActivity.COLOR),
+            Triple("온도(m)", TemperatureCaptureActivity::class.java, TemperatureCaptureActivity.MONO)
         )
         AlertDialog.Builder(this).setTitle(if (history) "HMI 추출 조회" else "HMI 데이타 추출")
             .setItems(menus.map { it.first }.toTypedArray()) { _, index ->
@@ -995,7 +1039,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         lateinit var machineSelector: Spinner
         // Font colors: values taken from the HMI capture are orange until changed; values typed by keyboard are
         // green and stay so after saving ("typedFields"); values filled by a lookup (품목 선택) keep the normal ink.
-        val hmiKeys = listOf("injectionFields", "meteringFields").flatMap { name ->
+        val hmiKeys = listOf("injectionFields", "meteringFields", "temperatureFields").flatMap { name ->
             original.optJSONArray(name)?.let { array -> (0 until array.length()).map(array::optString) }.orEmpty()
         }.toSet()
         val typedKeys = original.optJSONArray("typedFields")
@@ -1270,6 +1314,7 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         val textFields = original.optJSONObject("textFields") ?: JSONObject()
         val measurementInputs = linkedMapOf<String, EditText>()
+        val setPointInputs = linkedMapOf<String, EditText>()
         val placed = mutableSetOf<String>()
         fun measurement(cell: LinearLayout, key: String, title: String) {
             val type = if (key in textMeasurements || textFields.optBoolean(key)) {
@@ -1282,11 +1327,20 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         fun block(title: String, columns: Map<String, String>, bands: List<Pair<String?, Int>> = emptyList()) {
             val headings = sheetHeader(sheet, title, columns, bands)
+            // s.p row (사출부 온도 설정온도) above 이전값, as on the paper form; filled by 온도(c) or typed.
+            val sp = if (columns.keys.any { it in setPointColumns }) sheet.row().also { sheet.text(it, "s.p") } else null
             val previous = sheet.row()
             sheet.text(previous, "이전값")
             val actual = sheet.row()
             sheet.text(actual, "실측값")
             for ((key, name) in columns) {
+                if (sp != null) {
+                    if (key in setPointColumns) {
+                        val spKey = ColorTemperatureReader.SET_POINT + key
+                        setPointInputs[key] = sheetEdit(sheet.cell(sp), spKey, "$name s.p",
+                            original.optJSONObject(SET_POINTS)?.optString(key).orEmpty(), number)
+                    } else sheet.text(sp, "", 1, Color.WHITE, false)
+                }
                 val prior = sheet.text(previous, "—", fill = JournalEntrySheet.previous, bold = false)
                 val cell = sheet.cell(actual)
                 if (key == "cycle") {
@@ -1300,6 +1354,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val remaining = 15 - columns.size
             if (remaining > 0) {
                 sheet.text(headings, "", remaining)
+                if (sp != null) sheet.text(sp, "", remaining, Color.WHITE, false)
                 sheet.text(previous, "", remaining, JournalEntrySheet.previous, false)
                 sheet.text(actual, "", remaining, Color.WHITE, false)
             }
@@ -1439,6 +1494,9 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         fun currentForm(): JSONObject = JSONObject(original.toString()).apply {
             fields.forEach { (key, read) -> put(key, read()) }
+            put(SET_POINTS, JSONObject().apply {
+                setPointInputs.forEach { (key, view) -> view.text.toString().trim().takeIf(String::isNotEmpty)?.let { put(key, it) } }
+            })
             if (previousKnown) put(PREVIOUS_VALUES, (previousSnapshot?.let { JSONObject(it.toString()).put("found", true) }
                 ?: JSONObject().put("found", false)).put("origin", "AKEP"))
             put("catalogItemSelected", catalogItemSelected)
@@ -1497,6 +1555,10 @@ class CpvcJournalActivity : AppCompatActivity() {
             need("cavity", text("cavity").let { it.isEmpty() || (it.toIntOrNull() ?: 0) > 0 }, "(양의 정수)")
             for (key in listOf("cycle", "standardCt", "shot", "product", "standardWeight", "insertUnitWeight")) {
                 need(key, text(key).let { it.isEmpty() || (it.toBigDecimalOrNull()?.signum() ?: -1) >= 0 }, "(0 이상 숫자)")
+            }
+            for ((key, view) in setPointInputs) {
+                need(ColorTemperatureReader.SET_POINT + key,
+                    view.text.toString().trim().let { it.isEmpty() || it.toBigDecimalOrNull() != null }, "(숫자)")
             }
             for ((key, view) in measurementInputs) {
                 if (key in textMeasurements || textFields.optBoolean(key)) continue
@@ -1684,6 +1746,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         const val CAPTURE_REQUEST_ID = "captureRequestId"
         /** Form flag for a journal started blank by hand instead of from an OCR capture. */
         private const val MANUAL = "manual"
+        /** Form key of the s.p row: 설정온도 of the heaters NH, H4~H1 (from the colored 온도 screen or typed). */
+        private const val SET_POINTS = "setpoints"
+        private val setPointColumns = TemperatureReader.keys.toSet()
         /** Form key of the 이전값 shown while the journal was written: AKEP's date/time/cycle/measurements + found. */
         private const val PREVIOUS_VALUES = "previousValues"
         private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value

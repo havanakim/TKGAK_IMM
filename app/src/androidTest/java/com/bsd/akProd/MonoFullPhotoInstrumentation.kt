@@ -26,6 +26,7 @@ class MonoFullPhotoInstrumentation: Instrumentation() {
         if(colored1119) { ColoredMeteringPhotoCheck.run(this,context,targetContext); return }
         if(coloredInjection) { ColoredMeteringPhotoCheck.run(this,context,targetContext,true); return }
         arguments?.getString("colored")?.let { ColoredPhotoCheck.run(this,context,targetContext,it); return }
+        arguments?.getString("temperature")?.let { TemperaturePhotoCheck.run(this,context,targetContext,it); return }
         arguments?.getString("variants")?.let { P02Variants.run(this,context,targetContext,it); return }
         val engine=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val korean=TextRecognition.getClient(com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions.Builder().build())
