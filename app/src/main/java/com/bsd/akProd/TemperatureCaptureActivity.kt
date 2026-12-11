@@ -46,6 +46,8 @@ class TemperatureCaptureActivity : AppCompatActivity() {
     private val inputs = linkedMapOf<String, EditText>()
     private var cameraUri: Uri? = null
     private var busy = false
+    /** The photo as taken or picked, kept as "<name>.original" beside [photoPreview] until 일지에 반영 archives it. */
+    private var photoPreview: File? = null
 
     private val camera = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok) cameraUri?.let(::loadPhoto)
@@ -174,7 +176,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var image: Bitmap? = null
             try {
-                image = withContext(Dispatchers.IO) { decode(uri) }
+                image = withContext(Dispatchers.IO) { keepOriginal(uri); decode(uri) }
                 preview.bitmap = image
                 val read = TemperatureOcr(image, color).read(latin, korean = if (color) null else korean)
                 if (read.isEmpty()) {
@@ -199,6 +201,16 @@ class TemperatureCaptureActivity : AppCompatActivity() {
                 busy = false
             }
         }
+    }
+
+    /** Copies the photo's bytes as the original to keep; a later photo replaces the earlier one. */
+    private fun keepOriginal(uri: Uri) {
+        photoPreview?.let { CaptureOriginals.originalFor(it).delete() }
+        val dir = File(cacheDir, "temperature").apply { mkdirs() }
+        val preview = File(dir, "temperature_${System.currentTimeMillis()}.jpg")
+        val original = CaptureOriginals.originalFor(preview)
+        contentResolver.openInputStream(uri)!!.use { input -> original.outputStream().use { input.copyTo(it) } }
+        photoPreview = preview.takeIf { original.length() > 0 }
     }
 
     /** The photo upright (EXIF) and at most 4200 px on its long side, like the other HMI capture screens. */
@@ -237,7 +249,18 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             status.text = "반영할 온도가 없습니다. 사진을 읽거나 값을 입력하세요."
             return
         }
-        setResult(RESULT_OK, Intent().putExtra(VALUES, values.toString()).putExtra(SCREEN, if (color) "온도(c)" else "온도(m)"))
+        // The photo goes with the journal: archived under a new id, uploaded to the photo table in the background.
+        val photoId = photoPreview?.takeIf { CaptureOriginals.originalFor(it).isFile }?.let { preview ->
+            runCatching {
+                val id = java.util.UUID.randomUUID().toString()
+                CaptureOriginals.archive(filesDir, id, listOf(preview))
+                CaptureOriginals.originalFor(preview).delete()
+                CaptureOriginals.uploadPending(filesDir, intent.getStringExtra("empNo").orEmpty())
+                id
+            }.getOrNull()
+        }
+        setResult(RESULT_OK, Intent().putExtra(VALUES, values.toString()).putExtra(SCREEN, if (color) "온도(c)" else "온도(m)")
+            .apply { if (photoId != null) putExtra(PHOTO_ID, photoId) })
         finish()
     }
 
@@ -246,6 +269,8 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         const val VALUES = "temperatureValues"
         /** Result extra: the menu title the values came from, for the journal's status line. */
         const val SCREEN = "temperatureScreen"
+        /** Result extra: [CaptureOriginals.KEY] id of the 온도 photo, kept with the journal for 상세조회. */
+        const val PHOTO_ID = "temperaturePhotoId"
         const val COLOR = "color"
         const val MONO = "mono"
         private val HMI_INK = Color.rgb(0xE6, 0x51, 0x00)

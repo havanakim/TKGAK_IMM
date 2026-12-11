@@ -64,7 +64,8 @@ class CpvcJournalActivity : AppCompatActivity() {
     ) { result ->
         result.data?.getStringExtra(CAPTURE_REQUEST_ID)?.takeIf { result.resultCode == RESULT_OK }?.let(::showCapture)
         result.data?.getStringExtra(TemperatureCaptureActivity.VALUES)?.takeIf { result.resultCode == RESULT_OK }?.let {
-            applyTemperature(JSONObject(it), result.data?.getStringExtra(TemperatureCaptureActivity.SCREEN).orEmpty())
+            applyTemperature(JSONObject(it), result.data?.getStringExtra(TemperatureCaptureActivity.SCREEN).orEmpty(),
+                result.data?.getStringExtra(TemperatureCaptureActivity.PHOTO_ID))
         }
     }
 
@@ -256,7 +257,7 @@ class CpvcJournalActivity : AppCompatActivity() {
      * 현재 온도 from the 온도(c)/(m) screen into the open form: 사출부 온도 NH·H4~H1 and 유온온도, shown in the HMI color
      * ("temperatureFields") until changed by hand.
      */
-    private fun applyTemperature(values: JSONObject, screen: String) {
+    private fun applyTemperature(values: JSONObject, screen: String, photoId: String? = null) {
         val state = Bundle().also(saveScreen)
         val saved = state.getString("form") ?: return
         if (listOf("pendingSelection", "sourceSelection", "detail").any(state::getBoolean)) return
@@ -275,6 +276,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         form.put("typedFields", JSONArray(typed))
         val hmi = form.optJSONArray("temperatureFields")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty()
         form.put("temperatureFields", JSONArray((hmi + keys).distinct()))
+        // The 온도 photo stays with the journal; a new capture replaces the earlier one.
+        if (photoId != null) form.put(temperatureImageKey, photoId)
         editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true)
         val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
         fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let { names[it] ?: it } +
@@ -358,6 +361,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         if (metering.isNotBlank()) {
             val image = JSONObject().put(CaptureOriginals.KEY, metering)
             CaptureOriginals.showIfAvailable(this, image, "계량·흘림방지 원본", add)
+        }
+        form.optString(temperatureImageKey).takeIf(String::isNotBlank)?.let {
+            CaptureOriginals.showIfAvailable(this, JSONObject().put(CaptureOriginals.KEY, it), "온도 원본", add)
         }
     }
 
@@ -544,7 +550,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val sheet = JournalEntrySheet(this@CpvcJournalActivity, listHost)
                 val head = sheet.row()
                 for ((title, span) in listOf("작업일" to 2, "측정시간" to 1, "호기" to 1, "근무조" to 1,
-                        "품목" to 5, "등록자" to 2, "사출·보압\n원본" to 1, "계량·흘림방지\n원본" to 1,
+                        "품목" to 4, "등록자" to 2, "사출·보압\n원본" to 1, "계량·흘림방지\n원본" to 1, "온도\n원본" to 1,
                         "상세" to 1, "삭제" to 1)) sheet.text(head, title, span)
                 if (rows.isEmpty()) {
                     sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 16, Color.WHITE, false)
@@ -558,12 +564,14 @@ class CpvcJournalActivity : AppCompatActivity() {
                     sheet.text(row, form.optString("machine"), 1, fill, false)
                     sheet.text(row, shiftLabel(form.optString("shift")), 1, fill, false)
                     sheet.text(row, listOf(form.optString("item"), form.optString("spec"))
-                        .filter(String::isNotBlank).joinToString(" / "), 5, fill, false).gravity =
+                        .filter(String::isNotBlank).joinToString(" / "), 4, fill, false).gravity =
                         Gravity.CENTER_VERTICAL or Gravity.START
                     sheet.text(row, form.optString("writerName").ifBlank { owner }, 2, fill, false)
-                    // Original photos: the injection capture lives on the form, metering under its own key.
+                    // Original photos: the injection capture lives on the form, metering and 온도 under their own keys.
                     val metering = form.optString(meteringImageKey)
+                    val temperature = form.optString(temperatureImageKey)
                     for (photos in listOf(form, metering.takeIf(String::isNotBlank)
+                            ?.let { JSONObject().put(CaptureOriginals.KEY, it) }, temperature.takeIf(String::isNotBlank)
                             ?.let { JSONObject().put(CaptureOriginals.KEY, it) })) {
                         val cell = sheet.cell(row, 1, fill)
                         if (photos != null) CaptureOriginals.showIfAvailable(this@CpvcJournalActivity, photos) { _, open ->
@@ -1774,6 +1782,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
+        private const val temperatureImageKey = "TEMPERATURE_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
         private val conditionColumns = linkedMapOf(
             "CT_INJECT" to "사출", "CT_COOL" to "냉각", "cycle" to "C/T",
