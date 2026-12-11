@@ -701,13 +701,26 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(bottom, "특이사항")
         show(bottom, form.optString("remarks"), 9).gravity = Gravity.TOP or Gravity.START
 
-        loadPrevious(form.optString("machine"), form.optString("date"), form.optString("item"),
-            form.optString("spec"), form.optString("requestId"), entry.id, previousStatus) { prior ->
+        fun showPrior(prior: JSONObject?) {
             val priorValues = journalMeasurements(prior?.optJSONObject("measurements"))
             previous.forEach { (key, view) ->
                 view.text = (prior?.optString(key).orEmpty().ifBlank { priorValues.optString(key) }).ifBlank { "—" }
             }
         }
+        // 이전값 saved with the journal (as shown on the entry form when it was saved) take precedence;
+        // journals saved before that was kept are looked up now, as before.
+        val stored = form.optJSONObject(PREVIOUS_VALUES)
+        if (stored != null) {
+            val origin = stored.optString("origin").ifBlank { "AKEP" }
+            if (stored.optBoolean("found")) {
+                previousStatus.text = "이전값 (저장 시 $origin) · ${stored.optString("date").replace('-', '/')} ${stored.optString("time")}"
+                showPrior(stored)
+            } else {
+                previousStatus.text = "저장 시 $origin 에 이전 일지가 없었습니다."
+                showPrior(null)
+            }
+        } else loadPrevious(form.optString("machine"), form.optString("date"), form.optString("item"),
+            form.optString("spec"), form.optString("requestId"), entry.id, previousStatus, showValues = ::showPrior)
         scroll.post { scroll.smoothScrollTo(0, host.top) }
     }
 
@@ -818,7 +831,7 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     private fun loadPrevious(machine: String, date: String, item: String, spec: String, requestId: String,
                              id: Long?, notice: TextView, akepOnly: Boolean = false,
-                             showValues: (JSONObject?) -> Unit) {
+                             loaded: (JSONObject?) -> Unit = {}, showValues: (JSONObject?) -> Unit) {
         previousJob?.cancel()
         showValues(null)
         if (machine.isBlank() || !validDate(date) || item.isBlank() || spec.isBlank()) {
@@ -840,6 +853,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                     remote.isFailure -> "AKEP 이전값 조회에 실패했습니다. 네트워크 연결을 확인하세요."
                     else -> "AKEP에 같은 호기·품목·규격의 이전 일지가 없습니다."
                 }
+                // Only an answer from AKEP replaces the 이전값 kept with the journal; a failed lookup keeps it.
+                if (remote.isSuccess) loaded(prior)
                 showValues(prior)
                 return@launch
             }
@@ -1399,10 +1414,18 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
 
+        // AKEP 이전값 found for the current 호기·작성일·품목·규격, saved with the journal so 상세조회 shows the
+        // same values later. Until a lookup answers (or when it fails) the journal keeps what it had.
+        var previousSnapshot: JSONObject? = null
+        var previousKnown = false
         fun refreshPrevious() {
+            previousKnown = false
             loadPrevious(fields.getValue("machine")(), fields.getValue("date")(), fields.getValue("item")(),
                 fields.getValue("spec")(), original.optString("requestId"), id, previousStatus,
-                akepOnly = true, showValues = ::showPrevious)
+                akepOnly = true, loaded = { prior ->
+                    previousSnapshot = prior
+                    previousKnown = true
+                }, showValues = ::showPrevious)
         }
         lookupInputs.forEach { it.doAfterTextChanged { refreshPrevious() } }
         machineSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1416,6 +1439,8 @@ class CpvcJournalActivity : AppCompatActivity() {
 
         fun currentForm(): JSONObject = JSONObject(original.toString()).apply {
             fields.forEach { (key, read) -> put(key, read()) }
+            if (previousKnown) put(PREVIOUS_VALUES, (previousSnapshot?.let { JSONObject(it.toString()).put("found", true) }
+                ?: JSONObject().put("found", false)).put("origin", "AKEP"))
             put("catalogItemSelected", catalogItemSelected)
             put("typedFields", JSONArray(typedKeys.sorted()))
             if (optString("writerName").isBlank()) put("writerName", intent.getStringExtra("empName").orEmpty())
@@ -1427,11 +1452,13 @@ class CpvcJournalActivity : AppCompatActivity() {
         saveScreen = { saveForm(it, currentForm(), id, source) }
         // 임시저장: written every few seconds while something changed, when the app is left and on each save
         // attempt, so a crash or a save lost on a Wi-Fi dead spot keeps the form. Opening alone writes nothing.
-        var lastDraft = currentForm().toString()
+        // The 이전값 snapshot arrives a moment after the form opens; it alone does not count as a change.
+        fun draftKey() = currentForm().apply { remove(PREVIOUS_VALUES) }.toString()
+        var lastDraft = draftKey()
         saveDraft = { force ->
-            val now = currentForm().toString()
+            val now = draftKey()
             if (force || now != lastDraft) {
-                drafts.save(owner, id, source, JSONObject(now))
+                drafts.save(owner, id, source, currentForm())
                 lastDraft = now
                 true
             } else false
@@ -1657,6 +1684,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         const val CAPTURE_REQUEST_ID = "captureRequestId"
         /** Form flag for a journal started blank by hand instead of from an OCR capture. */
         private const val MANUAL = "manual"
+        /** Form key of the 이전값 shown while the journal was written: AKEP's date/time/cycle/measurements + found. */
+        private const val PREVIOUS_VALUES = "previousValues"
         private fun shiftLabel(value: String) = if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
