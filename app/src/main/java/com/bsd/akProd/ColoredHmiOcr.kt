@@ -115,6 +115,9 @@ object ColoredHmiOcr {
                 // all-zero variant (140 against 149·148, 80.0 against 89.0), it is filled in rather than left
                 // blank, and marked for review.
                 if(zeroVariant!=null && sorted.size>1) { zeroFallback.add(key); return zeroVariant.key }
+                // One glyph read as 6 by some passes and as 8/9 by others (70.6 x3, 70.8 x2) is a dotted 0 with a faint
+                // wall: a real 6 or 8 is not read both ways. It is filled with 0 and marked for review.
+                SplitZero.of(sorted.map { it.key })?.let { zeroFallback.add(key); return Cp3TableReader.number(it) ?: it }
                 zeroFallback.remove(key)
                 // Readings that differ only where they say 0/8/9 (140 vs 148 vs 149: a crack or glare over the
                 // 0) mean that glyph was not read reliably. A zero misread as 8/9 is the common error, so votes
@@ -252,7 +255,8 @@ object ColoredHmiOcr {
         val label=text.textBlocks.flatMap { it.lines }.flatMap { it.elements }
             .filter { Regex("[냉넹]각").containsMatchIn(it.text) }.mapNotNull { it.boundingBox }
             .map { RectF(it.left.toFloat()/image.width,it.top.toFloat()/image.height,it.right.toFloat()/image.width,it.bottom.toFloat()/image.height) }
-            .singleOrNull() ?: run { log.append("cool-time label not found\n"); return null }
+            // The status bar at the bottom can also say "냉각시간" (현재상태: 냉각시간); the label of the set box is the upper one.
+            .minByOrNull { it.top } ?: run { log.append("cool-time label not found\n"); return null }
         val height=label.height()
         val roi=RectF(label.right,(label.top-height*.6f).coerceAtLeast(0f),(label.right+label.width()*2.4f).coerceAtMost(1f),(label.bottom+height*.6f).coerceAtMost(1f))
         log.append("cool-time label=${label.toShortString()} strip=${roi.toShortString()}\n")
@@ -327,5 +331,25 @@ internal object ColorRed {
     fun isRed(argb: Int): Boolean {
         val r = argb shr 16 and 255; val g = argb shr 8 and 255; val b = argb and 255
         return r >= 120 && r >= g * 1.6f && r >= b * 1.6f
+    }
+}
+
+internal object SplitZero {
+    /**
+     * The reading with 0 where [readings] (same shape, otherwise equal) disagree between a 6 and an 8 or 9, or null
+     * when they differ anywhere else or no such place exists.
+     */
+    fun of(readings: List<String>): String? {
+        if (readings.size < 2 || readings.any { it.length != readings[0].length }) return null
+        var split = false
+        val chars = readings[0].indices.map { i ->
+            val seen = readings.map { it[i] }.toSet()
+            when {
+                seen.size == 1 -> seen.first()
+                '6' in seen && seen.all { it in "0689" } -> { split = true; '0' }
+                else -> return null
+            }
+        }
+        return if (split) String(chars.toCharArray()) else null
     }
 }

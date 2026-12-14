@@ -16,3 +16,14 @@ class ColorRedTest {
         assertFalse(ColorRed.isRed(rgb(90, 40, 40)))   // dark brownish digit edge
     }
 }
+
+class SplitZeroTest {
+    @org.junit.Test fun sixAgainstEightIsZero() {
+        org.junit.Assert.assertEquals("70.0", SplitZero.of(listOf("70.6", "70.8")))
+        org.junit.Assert.assertEquals("100", SplitZero.of(listOf("160", "190", "100")))
+        org.junit.Assert.assertNull(SplitZero.of(listOf("18", "19")))
+        org.junit.Assert.assertNull(SplitZero.of(listOf("70.6", "71.8")))
+        org.junit.Assert.assertNull(SplitZero.of(listOf("70.6")))
+        org.junit.Assert.assertNull(SplitZero.of(listOf("16", "160")))
+    }
+}
