@@ -303,21 +303,10 @@ class Cp14Activity : AppCompatActivity() {
         }
         confirmed = CheckBox(this).apply { id = 23000; text = "입력값을 확인했으며 빈 항목은 null로 등록합니다." }
         body.addView(confirmed); editing.add(confirmed)
-        button("서버 등록") { save() }
+        // Bottom buttons as on the 온도 screen: 닫기 and 서버 등록 side by side. A new capture starts by closing
+        // this screen and opening it again.
+        actionRow("닫기" to { finish() }, "서버 등록" to { save() })
         saveStatus = label("서버에는 수치만 등록합니다. 000·000.0은 숫자 0이며, 빈 항목은 null로 등록합니다.")
-        button("새 등록 시작") {
-            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("새 등록")
-                .setMessage(if (pending) "미확인 요청의 사진과 입력값은 보관함에 남기고 새 등록을 시작합니다. 이전 건은 보관함에서 다시 열 수 있습니다. 저장자료 조회에서 저장 여부를 확인한 뒤 등록하세요." else "현재 사진과 입력값을 비우고 새 건을 시작합니다.")
-                .setPositiveButton("시작") { _, _ ->
-                    CapturePendingArchive.archiveActive(
-                        this,
-                        "cp14_pending",
-                        draftKey()
-                    ); reset()
-                }.setNegativeButton("취소", null).show()
-        }
-        button("미확인 등록 보관함") { openPendingArchive() }
-        button("메뉴로 돌아가기") { finish() }
         requestId = state?.getString("requestId") ?: requestId
         capturedAt = state?.getString("capturedAt").orEmpty()
         pending = state?.getBoolean("pending") ?: false
@@ -342,7 +331,7 @@ class Cp14Activity : AppCompatActivity() {
                 "cp14_pending",
                 draftKey()
             )
-        ) message("이전 미확인 자료는 보관함으로 옮겼습니다. 새 등록을 시작하세요.")
+        ) message("이전 미확인 자료는 보관함으로 옮겼습니다.")
         applyPage()
         updatePhotoSelector()
         status.text = when {
@@ -379,7 +368,7 @@ class Cp14Activity : AppCompatActivity() {
 
     private fun canEdit(): Boolean {
         if (pending || saved) {
-            message("등록 결과를 재확인하거나 새 등록을 시작하세요."); return false
+            message("등록 결과를 재확인하거나 화면을 닫고 다시 여세요."); return false
         }
         return !busy
     }
@@ -811,7 +800,7 @@ class Cp14Activity : AppCompatActivity() {
     private fun save() {
         if (busy) return
         if (saved) {
-            message("등록 완료된 건입니다. 새 등록을 시작하세요."); return
+            message("등록 완료된 건입니다. 새 건은 화면을 닫고 다시 여세요."); return
         }
         val user = intent.getStringExtra("empNo").orEmpty()
         val keys = entryKeys()
@@ -947,29 +936,6 @@ class Cp14Activity : AppCompatActivity() {
         }.onFailure { message("조회 화면을 열지 못했습니다. 저장자료 조회를 다시 누르세요.") }
     }
 
-    private fun openPendingArchive() {
-        val items = CapturePendingArchive.items(this, "cp14_pending", draftKey())
-        if (items.isEmpty()) {
-            message("보관된 미확인 등록이 없습니다."); return
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("미확인 등록 · 선택하여 결과 재확인")
-            .setItems(items.map { it.label }.toTypedArray()) { _, index ->
-                androidx.appcompat.app.AlertDialog.Builder(this).setTitle("보관 자료 열기")
-                    .setMessage("현재 작성 화면을 닫고 선택한 요청을 엽니다. 미확인 요청은 보관함에 유지됩니다. 저장 여부를 확인한 뒤 새 등록을 시작하세요.")
-                    .setPositiveButton("열기") { _, _ ->
-                        CapturePendingArchive.activate(
-                            this,
-                            "cp14_pending",
-                            draftKey(),
-                            items[index]
-                        )
-                        reset(); restorePendingDraft(); updatePhotoSelector()
-                        applyPage()
-                        setBusy(false)
-                        status.text = "보관된 요청을 열었습니다. 저장자료 조회에서 저장 여부를 확인한 뒤, 없을 때만 다시 등록하세요."
-                    }.setNegativeButton("취소", null).show()
-            }.setNegativeButton("닫기", null).show()
-    }
 
     private fun draftKey() = "user." + intent.getStringExtra("empNo")
         .orEmpty() + (if (menu.isNotEmpty()) ".$menu" else "")
@@ -983,38 +949,6 @@ class Cp14Activity : AppCompatActivity() {
         }
     }
 
-    private fun restorePendingDraft() {
-        val raw =
-            getSharedPreferences("cp14_pending", MODE_PRIVATE).getString(draftKey(), null) ?: return
-        runCatching {
-            val draft = JSONObject(raw)
-            restoring = true
-            requestId = draft.getString("requestId"); capturedAt = draft.getString("capturedAt")
-            recordPage = draft.optString("page", Cp14TableReader.LEGACY)
-            draft.optString("machineNo").takeIf { it.isNotBlank() }?.let { machine.value = it }
-            draft.optInt("roundNo", 0).takeIf { it > 0 }?.let { round.value = it }
-            val values = draft.getJSONObject("values")
-            fields.forEach { (key, input) -> input.setText(values.optString(key)) }
-            absent.values.forEach { it.isChecked = false }
-            val absentArray = draft.getJSONArray("absent")
-            for (i in 0 until absentArray.length()) absent[absentArray.getString(i)]?.isChecked =
-                true
-            val list = draft.getJSONArray("photos")
-            photos.clear()
-            for (i in 0 until list.length()) {
-                val item = list.getJSONObject(i)
-                photos.add(
-                    Photo(
-                        File(item.getString("file")),
-                        item.getString("loadedAt"),
-                        item.optString("ocr")
-                    )
-                )
-            }
-            pending = true; saved = false; confirmed.isChecked = true
-        }.onFailure { message("미확인 등록 건을 복원하지 못했습니다. 앱 데이터를 지우지 말고 관리자에게 문의하세요.") }
-        restoring = false
-    }
 
     private fun reset() {
         if (!pending) photos.forEach { CaptureOriginals.originalFor(it.file).delete() }
