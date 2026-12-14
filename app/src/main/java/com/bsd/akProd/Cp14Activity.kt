@@ -226,16 +226,14 @@ class Cp14Activity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         label("영역이 어긋나면 항목 선택 → 사진에서 숫자 부분을 드래그 → 선택 항목 다시 읽기")
-        button("선택 항목만 다시 읽기") { if (canEdit()) readSelected() }
-        button("0 인식 보정 학습") { if (canEdit()) learnZeroFont() }
-        button("0 보정 학습 초기화") {
-            if (canEdit()) {
-                CaptureNumberCorrection.clear(
-                    this,
-                    Cp14TableReader.MACHINE
-                ); message("0 글꼴 학습을 초기화했습니다.")
-            }
-        }
+        actionRow("선택 항목만 다시 읽기" to { if (canEdit()) readSelected() },
+            "0 인식 보정 학습" to { if (canEdit()) learnZeroFont() },
+            "0 보정 학습 초기화" to {
+                if (canEdit()) {
+                    CaptureNumberCorrection.clear(this, Cp14TableReader.MACHINE)
+                    message("0 글꼴 학습을 초기화했습니다.")
+                }
+            })
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
         fun addField(grid: FieldGrid, key: String, title: String, numeric: Boolean = true, page: String = "") {
             val cell = grid.cell(title.substringBefore(" · "))
@@ -247,6 +245,7 @@ class Cp14Activity : AppCompatActivity() {
                 hint = "입력"; textSize = 15f; gravity = android.view.Gravity.CENTER
                 contentDescription = title
             }
+            InputBox.style(input)
             pageFields.getOrPut(page) { linkedMapOf() }[key] = input; cell.addView(input, LinearLayout.LayoutParams(-1, -2)); editing.add(input)
             input.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(
@@ -266,7 +265,7 @@ class Cp14Activity : AppCompatActivity() {
                     if (!restoring && ::confirmed.isInitialized) confirmed.isChecked = false
                 }
 
-                override fun afterTextChanged(s: Editable?) {}
+                override fun afterTextChanged(s: Editable?) = markInput(input, key)
             })
             if (key in Cp14TableReader.blankAllowed) {
                 val check = CheckBox(this).apply {
@@ -279,6 +278,7 @@ class Cp14Activity : AppCompatActivity() {
                         input.setText(""); input.error = null
                     }
                     input.isEnabled = !checked && !pending && !saved && !busy
+                    markInput(input, key)
                     if (::confirmed.isInitialized && !restoring) confirmed.isChecked = false
                 }
             }
@@ -349,11 +349,6 @@ class Cp14Activity : AppCompatActivity() {
     private fun label(value: String, size: Float = 16f) =
         TextView(this).apply { text = value; textSize = size; body.addView(this) }
 
-    private fun button(title: String, action: () -> Unit) = Button(this).apply {
-        text = title; isAllCaps =
-        false; body.addView(this); setOnClickListener { if (!busy) action() }
-    }
-
     private fun message(value: String) {
         Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     }
@@ -376,7 +371,12 @@ class Cp14Activity : AppCompatActivity() {
         return !busy
     }
 
+    /** Yellow while the box is empty after a photo was read; white once it has a value. */
+    private fun markInput(input: EditText, key: String) =
+        InputBox.mark(input, highlight = photos.isNotEmpty(), notApplicable = absent[key]?.isChecked == true)
+
     private fun setBusy(value: Boolean) {
+        pageFields.values.forEach { page -> page.forEach { (key, input) -> markInput(input, key) } }
         busy = value
         editing.forEach { it.isEnabled = !value && !pending && !saved }
         absent.forEach { (key, check) -> if (check.isChecked) fields[key]?.isEnabled = false }

@@ -1020,44 +1020,71 @@ class CpvcJournalActivity : AppCompatActivity() {
      * false, otherwise their saved-data lists. Coming back refreshes the pending list.
      */
     private fun hmiMenu(history: Boolean, machine: String = "") {
-        val menus = listOf(
+        // Top row 컬러, bottom row 모노; each row 사출 → 계량 → 온도.
+        val color = listOf(
             Triple(
-                "CP사출/보합(c)",
+                "사출/보압(c)",
                 if (history) Cp3HistoryActivity::class.java else Cp3Activity::class.java,
                 ""
             ), Triple(
-                "CP계량/흘림방지(c)",
+                "계량/흘림방지(c)",
                 if (history) Cp3HistoryActivity::class.java else ColoredMeteringActivity::class.java,
                 if (history) Cp3TableReader.METERING else ""
-            ), Triple(
-                "CP사출/보합(m)",
+            )
+        ) + if (history) emptyList() else listOf(
+            // 온도 screens fill the open form directly (사출부 온도 NH·H4~H1, 유온온도); they keep no capture history.
+            Triple("온도(c)", TemperatureCaptureActivity::class.java, TemperatureCaptureActivity.COLOR)
+        )
+        val mono = listOf(
+            Triple(
+                "사출/보압(m)",
                 if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java,
                 ""
             ), Triple(
-                "CP계량/배압(m)",
+                "계량/배압(m)",
                 if (history) Cp14HistoryActivity::class.java else Cp14Activity::class.java,
                 Cp14TableReader.METERING
             )
         ) + if (history) emptyList() else listOf(
-            // 온도 screens fill the open form directly (사출부 온도 NH·H4~H1, 유온온도); they keep no capture history.
-            Triple(
-                "온도(c)", TemperatureCaptureActivity::class.java, TemperatureCaptureActivity.COLOR
-            ),
             Triple("온도(m)", TemperatureCaptureActivity::class.java, TemperatureCaptureActivity.MONO)
         )
-        AlertDialog.Builder(this).setTitle(if (history) "HMI 추출 조회" else "HMI 데이타 추출")
-            .setItems(menus.map { it.first }.toTypedArray()) { _, index ->
-                val (_, target, screenType) = menus[index]
-                refreshOnReturn = true
-                captureLauncher.launch(Intent(this, target).apply {
-                    putExtra("empNo", owner)
-                    putExtra("empName", intent.getStringExtra("empName").orEmpty())
-                    putExtra("fromMenu", history)
-                    putExtra(FROM_JOURNAL, true)
-                    if (machine.isNotBlank()) putExtra(MACHINE_NO, machine)
-                    putExtra("screenType", screenType)
-                })
-            }.setNegativeButton("닫기", null).show()
+        lateinit var dialog: AlertDialog
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+        }
+        listOf(color to R.color.tkg_green, mono to R.color.mono_gray).forEach { (menus, tint) ->
+            val row = LinearLayout(this)
+            menus.forEach { (title, target, screenType) ->
+                row.addView(Button(this).apply {
+                    text = title
+                    textSize = 13f
+                    isAllCaps = false
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding(dp(4), 0, dp(4), 0)
+                    backgroundTintList = ColorStateList.valueOf(
+                        androidx.core.content.ContextCompat.getColor(this@CpvcJournalActivity, tint)
+                    )
+                    setTextColor(Color.WHITE)
+                    setOnClickListener {
+                        dialog.dismiss()
+                        refreshOnReturn = true
+                        captureLauncher.launch(Intent(this@CpvcJournalActivity, target).apply {
+                            putExtra("empNo", owner)
+                            putExtra("empName", intent.getStringExtra("empName").orEmpty())
+                            putExtra("fromMenu", history)
+                            putExtra(FROM_JOURNAL, true)
+                            if (machine.isNotBlank()) putExtra(MACHINE_NO, machine)
+                            putExtra("screenType", screenType)
+                        })
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
+            }
+            grid.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this).setTitle(if (history) "HMI 추출 조회" else "HMI 데이타 추출")
+            .setView(grid).setNegativeButton("닫기", null).show()
     }
 
     override fun onRestart() {

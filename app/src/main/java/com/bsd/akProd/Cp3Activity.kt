@@ -167,16 +167,14 @@ open class Cp3Activity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         label("영역이 어긋나면 항목 선택 → 사진에서 숫자 부분을 드래그 → 선택 항목 다시 읽기")
-        button("선택 항목만 다시 읽기") { if (canEdit()) readSelected() }
-        button("0 인식 보정 학습") { if (canEdit()) learnZeroFont() }
-        button("0 보정 학습 초기화") {
-            if (canEdit()) {
-                CaptureNumberCorrection.clear(
-                    this,
-                    Cp3TableReader.MACHINE
-                ); message("0 글꼴 학습을 초기화했습니다.")
-            }
-        }
+        actionRow("선택 항목만 다시 읽기" to { if (canEdit()) readSelected() },
+            "0 인식 보정 학습" to { if (canEdit()) learnZeroFont() },
+            "0 보정 학습 초기화" to {
+                if (canEdit()) {
+                    CaptureNumberCorrection.clear(this, Cp3TableReader.MACHINE)
+                    message("0 글꼴 학습을 초기화했습니다.")
+                }
+            })
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
         Cp3TableReader.groupsFor(recordPage).forEach { stage ->
             label(Cp3TableReader.stageName(stage), 20f)
@@ -191,6 +189,7 @@ open class Cp3Activity : AppCompatActivity() {
                         hint = "입력"; textSize = 15f; gravity = android.view.Gravity.CENTER
                         contentDescription = title
                     }
+                    InputBox.style(input)
                     fields[key] = input; cell.addView(input, LinearLayout.LayoutParams(-1, -2))
                     if(key in disabledFields()) { input.isEnabled=false; input.hint="해당없음" }
                     else editing.add(input)
@@ -212,7 +211,7 @@ open class Cp3Activity : AppCompatActivity() {
                             if (!restoring && ::confirmed.isInitialized) confirmed.isChecked = false
                         }
 
-                        override fun afterTextChanged(s: Editable?) {}
+                        override fun afterTextChanged(s: Editable?) = markInput(key)
                     })
                     if (key in Cp3TableReader.blankAllowed && key !in disabledFields()) {
                         val check = CheckBox(this).apply {
@@ -225,6 +224,7 @@ open class Cp3Activity : AppCompatActivity() {
                                 input.setText(""); input.error = null
                             }
                             input.isEnabled = !checked && !pending && !saved && !busy
+                            markInput(key)
                             if (::confirmed.isInitialized && !restoring) confirmed.isChecked = false
                         }
                     }
@@ -276,11 +276,6 @@ open class Cp3Activity : AppCompatActivity() {
     private fun label(value: String, size: Float = 16f) =
         TextView(this).apply { text = value; textSize = size; body.addView(this) }
 
-    private fun button(title: String, action: () -> Unit) = Button(this).apply {
-        text = title; isAllCaps =
-        false; body.addView(this); setOnClickListener { if (!busy) action() }
-    }
-
     private fun message(value: String) {
         Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     }
@@ -303,7 +298,15 @@ open class Cp3Activity : AppCompatActivity() {
         return !busy
     }
 
+    /** Yellow while [key]'s box is empty after a photo was read; white once it has a value. */
+    private fun markInput(key: String) {
+        val input = fields[key] ?: return
+        InputBox.mark(input, highlight = photos.isNotEmpty(),
+            notApplicable = key in disabledFields() || absent[key]?.isChecked == true)
+    }
+
     private fun setBusy(value: Boolean) {
+        fields.keys.forEach(::markInput)
         busy = value
         editing.forEach { it.isEnabled = !value && !pending && !saved }
         absent.forEach { (key, check) -> if (check.isChecked) fields[key]?.isEnabled = false }
