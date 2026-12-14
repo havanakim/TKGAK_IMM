@@ -18,6 +18,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.root.findViewById<android.widget.TextView>(R.id.TextView11).text =
             "작업자: $user $name   ·   버전 v${BuildConfig.VERSION_NAME}"
+        // 사내 업데이트: a newer APK on the server is offered after login; tapping the version line checks again.
+        binding.root.findViewById<android.widget.TextView>(R.id.TextView11).setOnClickListener { AppUpdate.check(this, quiet = false) }
+        if (savedInstanceState == null) AppUpdate.check(this, quiet = true)
         // Photos kept on this device before the DB table existed, or after a failed upload, go up now.
         CaptureOriginals.uploadPending(filesDir, user)
         // 공정일지 saved on this tablet go to the server: hourly in batch, and once now in the background.
