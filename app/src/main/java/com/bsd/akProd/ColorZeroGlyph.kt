@@ -202,7 +202,11 @@ object ColorZeroGlyph {
         val shifts = if (h >= 40) listOf(0, -8, -16) else listOf(0, 4)
         val verdicts = shifts.map { shift -> classify(w, h, gray, otsu + shift, positions.size) ?: return null }
         val output = raw.toCharArray(); var changed = false
+        // The screen never pads numbers with leading zeros (85.0, not 085.0), so the first digit of a number with
+        // more than one integer digit is never a 0: an 8 there stays an 8 (85.0 was turned into 05.0).
+        val leadingFixed = raw.substringBefore('.').length > 1
         positions.forEachIndexed { index, position ->
+            if (position == 0 && leadingFixed) return@forEachIndexed
             if (raw[position] in "89" && verdicts.all { it[index] }) { output[position] = '0'; changed = true }
         }
         return if (changed) String(output) else null
@@ -266,6 +270,16 @@ object ColorZeroGlyph {
         val tallest = boxes.maxOfOrNull { it.bottom - it.top + 1 } ?: return null
         var glyphs = boxes.filter { it.bottom - it.top + 1 >= tallest * .7f && it.right - it.left >= 2 }
         if (glyphs.size < digits) glyphs = splitJoined(glyphs, ink, w, digits) ?: glyphs
+        // The decimal point sits close against its neighbours and can join a digit's box (0.0, 120.0): columns at
+        // a box's edge that hold ink only in its bottom quarter are the point, not the digit, and are trimmed off.
+        glyphs = glyphs.map { b ->
+            val low = b.top + (b.bottom - b.top + 1) * 3 / 4
+            fun pointOnly(x: Int) = (b.top until low).none { ink[it * w + x] }
+            var l = b.left; var r = b.right
+            while (l < r - 2 && pointOnly(l)) l++
+            while (r > l + 2 && pointOnly(r)) r--
+            if (l == b.left && r == b.right) b else Box(l, r, b.top, b.bottom)
+        }
         debug?.append("boxes=$boxes glyphs=${glyphs.size}/$digits\n")
         if (glyphs.size != digits) return null
         val bg = gray.sorted()[gray.size * 9 / 10]
@@ -297,8 +311,11 @@ object ColorZeroGlyph {
             val capMin = if (bh >= 40) .45f else .35f // a blurred small cap is fainter, yet a wiped one is gone
             // Small 8s lose their waist but keep caps as dark as the blurred bar (cap/peak >= 0.9); small zeros do not.
             val small = bh < 40
-            aspect in .35f..0.95f && edge >= (if (small) .6f else .5f) && lowerLeft >= .45f &&
-                topCap >= capMin && bottomCap >= capMin && (!small || edge >= .75f || maxOf(topCap, bottomCap) < .9f)
+            // Straight, strongly dark walls at the middle row (an 8 pinches in there, so its edge stays low) with the
+            // lower-left wall: a 0 even when glare left a cap faint (120.0, 144.0 read as 120.9, 144.9).
+            val strongWalls = edge >= .8f && lowerLeft >= .6f && minOf(topCap, bottomCap) >= .15f
+            aspect in .35f..0.95f && lowerLeft >= .45f && (strongWalls || edge >= (if (small) .6f else .5f) &&
+                topCap >= capMin && bottomCap >= capMin && (!small || edge >= .75f || maxOf(topCap, bottomCap) < .9f))
         }
     }
 

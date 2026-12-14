@@ -141,6 +141,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             setPadding(0, dp(12), 0, 0)
             panel.addView(this)
         }
+        FieldGrid.chainNext(inputs.values.toList())
         button("닫기", actions) { finish() }
         button("일지에 반영", actions) { applyToJournal() }
         savedInstanceState?.getString("values")?.let { saved ->

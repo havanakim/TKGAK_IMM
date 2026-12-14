@@ -2,6 +2,9 @@ package com.bsd.akProd
 
 import android.content.Context
 import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -42,5 +45,29 @@ class FieldGrid(
         row!!.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         used++
         return cell
+    }
+
+    companion object {
+        /**
+         * The keyboard's 다음 moves through [inputs] in their order (left to right, then the next row), skipping
+         * hidden or disabled ones; on the last it closes the keyboard.
+         */
+        fun chainNext(inputs: List<EditText>) {
+            inputs.forEach { input ->
+                input.imeOptions = EditorInfo.IME_ACTION_NEXT
+                input.setOnEditorActionListener { view, action, _ ->
+                    if (action != EditorInfo.IME_ACTION_NEXT && action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+                    val next = inputs.drop(inputs.indexOf(view) + 1).firstOrNull { it.isShown && it.isEnabled }
+                    if (next != null) {
+                        next.requestFocus(); next.selectAll()
+                    } else {
+                        view.context.getSystemService(InputMethodManager::class.java)
+                            ?.hideSoftInputFromWindow(view.windowToken, 0)
+                        view.clearFocus()
+                    }
+                    true
+                }
+            }
+        }
     }
 }

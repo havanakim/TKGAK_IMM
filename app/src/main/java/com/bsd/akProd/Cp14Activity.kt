@@ -173,7 +173,8 @@ class Cp14Activity : AppCompatActivity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        actionRow("저장자료 조회" to { openHistory() }, "사진 촬영 추가" to {
+        // Photo buttons as on the 온도 screen: 촬영 and 사진 선택 side by side (up to 5 photos per capture).
+        actionRow("촬영" to {
             if (canEdit() && machine.ensureSelected() && round.ensureSelected()) {
                 if (ContextCompat.checkSelfPermission(
                         this,
@@ -182,10 +183,7 @@ class Cp14Activity : AppCompatActivity() {
                 ) launchCamera()
                 else permission.launch(Manifest.permission.CAMERA)
             }
-        })
-        actionRow(
-            "사진 선택 추가 (최대 5장)" to { if (canEdit() && machine.ensureSelected() && round.ensureSelected()) gallery.launch("image/*") },
-            "선택 사진 취소" to { cancelSelectedPhoto() })
+        }, "사진 선택" to { if (canEdit() && machine.ensureSelected() && round.ensureSelected()) gallery.launch("image/*") })
         photoSelector = Spinner(this)
         registrationLayout.addPhotoSelector(photoSelector)
         photoSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -304,6 +302,8 @@ class Cp14Activity : AppCompatActivity() {
                 .forEach { (key, title) -> addField(grid, key, title) }
             groupViews[stage] = (firstChild until body.childCount).map { body.getChildAt(it) }
         }
+        // The keyboard's 다음 goes to the next cell beside it, in screen order (hidden pages are skipped).
+        pageFields.values.forEach { FieldGrid.chainNext(it.values.toList()) }
         confirmed = CheckBox(this).apply { id = 23000; text = "입력값을 확인했으며 빈 항목은 null로 등록합니다." }
         body.addView(confirmed); editing.add(confirmed)
         // Bottom buttons as on the 온도 screen: 닫기 and 서버 등록 side by side. A new capture starts by closing
@@ -338,7 +338,7 @@ class Cp14Activity : AppCompatActivity() {
         applyPage()
         updatePhotoSelector()
         status.text = when {
-            saved -> "등록 완료"; pending -> "등록 결과를 확인하지 못했습니다. 저장자료 조회에서 확인한 뒤, 없을 때만 다시 등록하세요."; else -> "사진 ${photos.size}장 · 인식값을 확인하세요."
+            saved -> "등록 완료"; pending -> "등록 결과를 확인하지 못했습니다. 공정일지의 HMI 추출 조회에서 확인한 뒤, 없을 때만 다시 등록하세요."; else -> "사진 ${photos.size}장 · 인식값을 확인하세요."
         }
     }
 
@@ -434,26 +434,6 @@ class Cp14Activity : AppCompatActivity() {
         }.onFailure { message("카메라를 실행할 수 없습니다. 사진 선택을 이용하세요.") }
     }
 
-    private fun cancelSelectedPhoto() {
-        if (!canEdit()) return
-        val index = photoSelector.selectedItemPosition
-        val photo = photos.getOrNull(index)
-        if (photo == null) {
-            message("취소할 사진이 없습니다."); return
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("선택 사진 취소")
-            .setMessage("사진 ${index + 1}의 선택을 취소합니다. 이미 인식하거나 직접 입력한 수치는 유지됩니다. 취소 후 입력값을 다시 확인하세요.")
-            .setPositiveButton("선택 취소") { _, _ ->
-                if (!canEdit()) return@setPositiveButton
-                val current = photos.indexOf(photo)
-                if (current < 0) return@setPositiveButton
-                photos.removeAt(current)
-                CaptureOriginals.originalFor(photo.file).delete()
-                confirmed.isChecked = false
-                updatePhotoSelector(minOf(current, photos.lastIndex))
-                status.text = "사진 선택 취소 · 남은 사진 ${photos.size}장. 기존 입력값을 확인하세요."
-            }.setNegativeButton("유지", null).show()
-    }
 
     private fun updatePhotoSelector(selected: Int = photos.lastIndex) {
         photoSelector.adapter = ArrayAdapter(
@@ -747,7 +727,7 @@ class Cp14Activity : AppCompatActivity() {
                 if (!isDestroyed) {
                     if (options.size == 1) {
                         absent[key]?.isChecked = false
-                        fields[key]?.setText(options.single())
+                        fields[key]?.setText(Cp14TableReader.shown(key, options.single()))
                         fields[key]?.error = if (review) "0/8/9 형태를 사진과 확인하세요."
                         else if (notices.isNotEmpty()) "일부 인식 경로가 실패했습니다. 값을 확인하세요." else null
                     } else fields[key]?.error = if (options.isEmpty())
@@ -911,14 +891,14 @@ class Cp14Activity : AppCompatActivity() {
                 work?.allowRetry()
                 saveStatus.text = "35초 안에 저장 응답을 받지 못했습니다.\n마지막 단계: ${
                     work?.phase?.get().orEmpty()
-                }\n요청: $savedRequestId\n서버에서 처리 중이거나 이미 저장됐을 수 있습니다. 사진과 입력은 보관했습니다. 다시 등록하면 중복 저장되므로 저장자료 조회에서 먼저 확인하세요."
+                }\n요청: $savedRequestId\n서버에서 처리 중이거나 이미 저장됐을 수 있습니다. 사진과 입력은 보관했습니다. 다시 등록하면 중복 저장되므로 공정일지의 HMI 추출 조회에서 먼저 확인하세요."
                 status.text = saveStatus.text
                 message("저장 응답 지연. 등록 버튼 아래의 마지막 단계를 확인하세요.")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 saveStatus.text =
-                    "등록 결과를 확인하지 못했습니다.\n${e.message ?: "DB 오류"}\n요청: $savedRequestId\n입력은 보관했습니다. 저장자료 조회에서 확인한 뒤 다시 등록하세요."
+                    "등록 결과를 확인하지 못했습니다.\n${e.message ?: "DB 오류"}\n요청: $savedRequestId\n입력은 보관했습니다. 공정일지의 HMI 추출 조회에서 확인한 뒤 다시 등록하세요."
                 status.text = saveStatus.text
                 message("저장 확인 실패. 등록 버튼 아래의 오류 내용을 확인하세요.")
             } finally {
@@ -936,7 +916,7 @@ class Cp14Activity : AppCompatActivity() {
                 if (menu.isNotEmpty()) putExtra("screenType", menu)
                 if (id != null) putExtra("requestId", id)
             })
-        }.onFailure { message("조회 화면을 열지 못했습니다. 저장자료 조회를 다시 누르세요.") }
+        }.onFailure { message("조회 화면을 열지 못했습니다. 공정일지의 HMI 추출 조회에서 확인하세요.") }
     }
 
 

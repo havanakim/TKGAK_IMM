@@ -51,20 +51,27 @@ object ColoredHmiOcr {
             val endX=(r.right*image.width).toInt().coerceIn(x+1,image.width); val endY=(r.bottom*image.height).toInt().coerceIn(y+1,image.height)
             return Bitmap.createBitmap(image,x,y,endX-x,endY-y)
         }
-        val descriptors=boxes.map { box ->
+        val titles=mutableListOf<String>()
+        val read=boxes.map { box ->
             val header=crop(RectF((box.left-.005f).coerceAtLeast(0f),(box.top-.003f).coerceAtLeast(0f),(box.right+.005f).coerceAtMost(1f),(box.bottom+.003f).coerceAtMost(1f)))
             val title=try { LcdOcrPipeline.recognize(korean,header).text.replace(Regex("\\s"),"") } finally { header.recycle() }
+            titles.add(title)
             val normalizedTitle=title.replace("사품","사출").replace("차출","사출").replace(Regex("(계량|계랑|계령|게량)A"),"계량4").let { if(it.endsWith("림방지")) it+"1" else it }
             val match=Regex(if(page==Cp3TableReader.METERING) "(계량|계랑|계령|게량|흘림방지|홀림방지|을림방지|를림방지)([1-5])" else "(보압|사출)([1-5])").find(normalizedTitle)
             log.append("header=$title\n")
             box to match?.let { (when(it.groupValues[1]) { "보압" -> "HOLD_"; "사출" -> "INJECT_"; "계량","계랑","계령","게량" -> "METER_"; else -> "SUCKBACK_" })+it.groupValues[2] }
         }
+        val descriptors=labelColumns(read,titles,page).also { if(it.size!=read.size || it.zip(read).any { (a,b) -> a.second!=b.second }) log.append("columns=${it.map { c -> c.second }}\n") }
         val expected=Cp3TableReader.stagesFor(page)
         val fullGrid=descriptors.size==expected.size && descriptors.withIndex().count { it.value.second==expected[it.index] }>=expected.size/2
         val offsets=descriptors.withIndex().mapNotNull { item -> item.value.second?.let { expected.indexOf(it).takeIf { i -> i>=0 }?.minus(item.index) } }.groupingBy { it }.eachCount()
         val offset=offsets.maxByOrNull { it.value }?.takeIf { it.value>=2 }?.key
         val rowModels=mutableMapOf<String,Float>()
-        for(indexed in descriptors.withIndex().reversed()) {
+        // Columns are read right to left; one whose rows could not be placed (a value missed, so no full set of
+        // rows was seen) is read again after the others have given the row layout.
+        val queue=ArrayDeque(descriptors.withIndex().reversed().toList()); val retried=mutableSetOf<Int>()
+        while(queue.isNotEmpty()) {
+            val indexed=queue.removeFirst()
             val (box,recognized)=indexed.value
             val stage=recognized ?: if(fullGrid) expected[indexed.index] else offset?.let { expected.getOrNull(indexed.index+it) } ?: continue
             if(stage !in Cp3TableReader.stagesFor(page)) continue
@@ -77,6 +84,8 @@ object ColoredHmiOcr {
             val centers=mutableMapOf<Int,Float>()
             val verified=mutableMapOf<String,MutableSet<String>>()
             val uncertain=mutableMapOf<String,MutableSet<String>>()
+            val zeroFallback=mutableSetOf<String>()
+            val holdZero=mutableSetOf<String>()
             fun addVote(index:Int,raw:String,region:RectF) {
                 val key="${stage}_${stageRows[index]}"
                 if(key !in labels || key in Cp3TableReader.disabledFor(page)) return
@@ -101,7 +110,12 @@ object ColoredHmiOcr {
                 // Reading a real 8 as 0 is rare, so the all-zero variant wins when it was read at least twice and
                 // no less often than any rival.
                 val zeroVariant=sorted.firstOrNull { z -> sorted.all { it.key==z.key || ZeroCandidateAgreement.supersedes(z.key,it.key) } }
-                if(zeroVariant!=null && sorted.size>1 && zeroVariant.value>=2 && sorted.all { it.value<=zeroVariant.value }) return zeroVariant.key
+                if(zeroVariant!=null && sorted.size>1 && zeroVariant.value>=2 && sorted.all { it.value<=zeroVariant.value }) { zeroFallback.remove(key); return zeroVariant.key }
+                // This font's dotted 0 is read as 8/9 far more often than a real 8/9 as 0: when some pass saw the
+                // all-zero variant (140 against 149·148, 80.0 against 89.0), it is filled in rather than left
+                // blank, and marked for review.
+                if(zeroVariant!=null && sorted.size>1) { zeroFallback.add(key); return zeroVariant.key }
+                zeroFallback.remove(key)
                 // Readings that differ only where they say 0/8/9 (140 vs 148 vs 149: a crack or glare over the
                 // 0) mean that glyph was not read reliably. A zero misread as 8/9 is the common error, so votes
                 // may still pick the 0 there, but never an 8/9 against such a rival.
@@ -167,6 +181,16 @@ object ColoredHmiOcr {
                     }
                     try {
                         cellRead(LcdOcrPipeline.recognize(latin,large),large.width,large.height,RectF(0f,0f,1f,1f),"original")
+                        // An alarm cell is red behind dark digits; in gray the red is as dark as the digits and the
+                        // number disappears. With the red turned white it reads like any other cell.
+                        redFree(rawCell)?.let { clean ->
+                            log.append("$key red-free\n")
+                            val big=Bitmap.createScaledBitmap(clean,clean.width*3,clean.height*3,true)
+                            try {
+                                cellRead(LcdOcrPipeline.recognize(latin,big),big.width,big.height,RectF(0f,0f,1f,1f),"red-free")
+                                cellRead(LcdOcrPipeline.recognize(korean,big),big.width,big.height,RectF(0f,0f,1f,1f),"red-free-korean")
+                            } finally { big.recycle(); clean.recycle() }
+                        }
                         if(votes[key].orEmpty().keys.any { it.any { c -> c in "89" } }) {
                             val rawLarge=Bitmap.createScaledBitmap(rawCell,rawCell.width*3,rawCell.height*3,true)
                             try {
@@ -195,7 +219,20 @@ object ColoredHmiOcr {
                         }
                     } finally { large.recycle(); cell.recycle(); if(rawCell!==cell) rawCell.recycle() }
                 }
-                stageRows.forEach { row -> val key="${stage}_$row"; choice(key)?.let { values[key]=it; if(it in uncertain[key].orEmpty() && it !in verified[key].orEmpty()) review.add(key) } }
+                // An unused 보압 stage shows 0 and 0.0, often faint, and its lone 0 is read as 8 or 9 or not at all.
+                // When every reading of the stage is such a one-digit 0/8/9, both cells are 0 (marked for review).
+                if(stage in Cp3TableReader.unusedHoldStages) {
+                    val keys=stageRows.map { "${stage}_$it" }.filter { it in labels && it !in Cp3TableReader.disabledFor(page) }
+                    val readings=keys.flatMap { votes[it].orEmpty().keys }
+                    if(readings.isNotEmpty() && readings.all(Cp3TableReader::zeroLikeHold) && keys.any { choice(it)!="0" }) {
+                        keys.forEach { votes[it]=linkedMapOf("0" to 2); holdZero.add(it) }
+                        log.append("$stage unused 보압 $readings -> 0\n")
+                    }
+                }
+                stageRows.forEach { row -> val key="${stage}_$row"; choice(key)?.let { values[key]=it; if(key in zeroFallback || key in holdZero || it in uncertain[key].orEmpty() && it !in verified[key].orEmpty()) review.add(key) } }
+                if(centers.size!=count && indexed.index !in retried) {
+                    retried.add(indexed.index); queue.addLast(indexed); log.append("$stage rows not placed, read again\n")
+                }
             } finally { enlarged.recycle(); source.recycle(); if(rawSource!==source) rawSource.recycle() }
         }
         if(page==Cp3TableReader.METERING) readCoolTime(image,korean,latin,log)?.let { (value,region) ->
@@ -260,5 +297,35 @@ object ColoredHmiOcr {
         val ranked=votes.entries.sortedByDescending { it.value }
         val top=ranked.firstOrNull()?.takeIf { it.value>=2 && (ranked.getOrNull(1)?.value ?: 0)<it.value } ?: return null
         return top.key to roi
+    }
+}
+
+/** [ColorHeaderColumns.label] for the header boxes as RectF. */
+private fun labelColumns(read: List<Pair<RectF, String?>>, titles: List<String>, page: String): List<Pair<RectF, String?>> =
+    ColorHeaderColumns.label(read.map { (r, s) -> ColorHeaderColumns.Column(r.left, r.top, r.right, r.bottom, s) }, titles, page)
+        .map { RectF(it.left, it.top, it.right, it.bottom) to it.stage }
+
+/**
+ * A gray copy of [cell] taken from its red channel, or null when the cell is not an alarm cell (less than
+ * a sixth of it red).
+ */
+internal fun redFree(cell: Bitmap): Bitmap? {
+    val w = cell.width; val h = cell.height
+    if (w < 4 || h < 4) return null
+    val pixels = IntArray(w * h); cell.getPixels(pixels, 0, w, 0, 0, w, h)
+    var red = 0
+    for (i in pixels.indices) if (ColorRed.isRed(pixels[i])) red++
+    if (red < pixels.size / 6) return null
+    // Gray from the red channel alone: the red background and the light frame are bright there, the dark digits stay
+    // dark, and their anti-aliased edges keep their natural shading (pure white or black lost the dotted 0).
+    for (i in pixels.indices) { val r = pixels[i] shr 16 and 255; pixels[i] = (0xFF shl 24) or (r shl 16) or (r shl 8) or r }
+    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+}
+
+/** The alarm red of the color HMI (and its photographed tints), apart from dark digits and the gray panel. */
+internal object ColorRed {
+    fun isRed(argb: Int): Boolean {
+        val r = argb shr 16 and 255; val g = argb shr 8 and 255; val b = argb and 255
+        return r >= 120 && r >= g * 1.6f && r >= b * 1.6f
     }
 }

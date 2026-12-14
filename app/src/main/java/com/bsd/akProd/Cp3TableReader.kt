@@ -60,6 +60,13 @@ object Cp3TableReader {
 
     /** The internal key for a saved FIELDS name (the reverse of [storedKey]). */
     fun internalKey(stored: String): String = internalNames[stored] ?: stored
+    /** Values are filled in with the decimals the color screen prints: 위치·시간·냉각시간 with one (10.0, 25.0, 100.0), 압력·속도·배압 as integers. */
+    /** 보압 3·2: shown as 0 and 0.0 when the machine does not use them. */
+    val unusedHoldStages = setOf("HOLD_3", "HOLD_2")
+    /** A reading an unused 보압 cell gives for its 0 or 0.0: one integer digit, 0, 8 or 9 (8, 9.0, 8.8, 0.4). */
+    fun zeroLikeHold(value: String) = value.substringBefore('.').let { it.length == 1 && it[0] in "089" }
+    fun shown(key: String, value: String) = if (key == COOL_TIME || key.endsWith("_POSITION") || key.endsWith("_TIME"))
+        value.toBigDecimalOrNull()?.setScale(1, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: value else value
     fun stageName(stage: String) = if(stage==COOL) "냉각시간" else (if(stage.startsWith("SUCKBACK")) "흘림방지" else if(stage.startsWith("METER")) "계량 " else if(stage.startsWith("HOLD")) "보압 " else "사출 ")+stage.substringAfterLast('_')
     data class Word(val text: String,val left: Float,val top: Float,val right: Float,val bottom: Float) {
         val x get()=(left+right)/2

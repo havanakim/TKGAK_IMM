@@ -30,8 +30,12 @@ object Cp14TableReader {
     const val SUCK_BACK = "SB2"
     /** 계량·배압 및 흘림방지: "냉각 시간 065.0 021.5 sec" — the left (set) value, the journal's 공정조건 냉각. */
     const val COOL_TIME = "CT_COOL"
-    /** 냉각 시간 and 흘림방지 위치 are filled in with one decimal, as printed (065.0 → 65.0, 001.0 → 1.0). */
-    fun shown(key: String, value: String) = if (key == COOL_TIME || key == SUCK_BACK)
+    /**
+     * Values are filled in with the decimals the HYUNDAI screen prints: 위치 (IF·S0·S), 속도 (IV·RV), 보압 시간 (HT),
+     * 흘림방지 위치 (SB2) and 냉각 시간 with one (041.0 → 41.0, 03.7 → 3.7, 065.0 → 65.0); 압력·보압·배압 as integers.
+     */
+    private val oneDecimalPrefixes = setOf("IF", "S0", "S", "IV", "RV", "HT", "SB", "CT")
+    fun shown(key: String, value: String) = if (key == COOL_TIME || key == SUCK_BACK || prefix(key) in oneDecimalPrefixes)
         value.toBigDecimalOrNull()?.setScale(1, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: value else value
     val stages = listOf("IF", "S0", "IP", "IV", "HP", "HT", "S", "RV", "BP", "SB", "CT")
     val miraconStages = listOf("MBP", "MR", "MS")
