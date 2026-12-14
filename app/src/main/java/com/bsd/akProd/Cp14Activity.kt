@@ -1,6 +1,7 @@
 package com.bsd.akProd
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.*
@@ -109,6 +110,8 @@ class Cp14Activity : AppCompatActivity() {
         timeZone = TimeZone.getDefault()
     }.format(Date())
 
+    // Fixed literal view ids (21000+, 22000+, 23000, 23500·23501) let Android restore the inputs after recreation.
+    @SuppressLint("ResourceType")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         body = LinearLayout(this).apply {
