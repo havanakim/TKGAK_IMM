@@ -42,27 +42,27 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
         group.addView(this, LinearLayout.LayoutParams(-1, 0, 1f))
     }
 
-    /** Colour key shown above the AKEP form: blue user input, yellow DB lookup / direct input, grey calculated. */
+    /** Colour key shown above the AKEP form: blue user input, yellow DB LOOKUP / direct input, grey CALCULATED. */
     fun legend(parent: LinearLayout) {
         val line = LinearLayout(context).apply {
             setPadding(0, dp(4), 0, dp(6))
             parent.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         for ((title, fill) in listOf(
-            "노란색 · DB 조회 / 직접 입력" to lookup, "회색 · 자동계산" to calculated
+            "노란색 · DB 조회 / 직접 입력" to LOOKUP, "회색 · 자동계산" to CALCULATED
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
-            setTextColor(ink)
+            setTextColor(INK)
             setPadding(dp(4), dp(1), dp(4), dp(1))
             setBackgroundColor(fill)
         }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         for ((title, color) in listOf(
-            "빨간 글씨 · 필수" to requiredInk, "주황 글씨 · HMI 추출값" to hmiInk, "초록 글씨 · 키보드 입력" to typedInk
+            "빨간 글씨 · 필수" to REQUIREDINK, "주황 글씨 · HMI 추출값" to HMIINK, "초록 글씨 · 키보드 입력" to TYPEDINK
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(color)
             setPadding(dp(4), dp(1), dp(4), dp(1))
         }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
@@ -77,11 +77,11 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
             row.addView(this, LinearLayout.LayoutParams(0, -1, span.toFloat()))
         }
 
-    fun text(row: LinearLayout, value: String, span: Int = 1, fill: Int = header, bold: Boolean = false): TextView =
+    fun text(row: LinearLayout, value: String, span: Int = 1, fill: Int = HEADER, bold: Boolean = false): TextView =
         TextView(context).apply {
             text = value
             textSize = 12f
-            setTextColor(ink)
+            setTextColor(INK)
             gravity = Gravity.CENTER
             minHeight = dp(26)
             if (bold) setTypeface(typeface, Typeface.BOLD)
@@ -94,24 +94,24 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
     }
 
     /** A cell that blocked saving: required or invalid, drawn with a thick red border until it is changed. */
-    fun errorBox(fill: Int = blank) = GradientDrawable().apply {
+    fun errorBox(fill: Int = BLANK) = GradientDrawable().apply {
         setColor(fill)
-        setStroke(dp(2).coerceAtLeast(2), requiredInk)
+        setStroke(dp(2).coerceAtLeast(2), REQUIREDINK)
     }
 
     private fun dp(value: Int) = (value * density).toInt()
 
     companion object {
-        val ink = 0xFF142638.toInt()
+        const val INK = 0xFF142638.toInt()
         /** Font colors on the 등록 screen: required item names, values from the HMI capture, values typed by keyboard. */
-        val requiredInk = 0xFFD32F2F.toInt()
-        val hmiInk = 0xFFE65100.toInt()
-        val typedInk = 0xFF2E7D32.toInt()
-        val header = 0xFFE3EBF3.toInt()
-        val previous = 0xFFF1F4F7.toInt()
-        val blank = 0xFFFCE2D2.toInt()
-        val manual = 0xFFDCEAFB.toInt()
-        val lookup = 0xFFFFF1B8.toInt()
-        val calculated = 0xFFE7EAEE.toInt()
+        const val REQUIREDINK = 0xFFD32F2F.toInt()
+        const val HMIINK = 0xFFE65100.toInt()
+        const val TYPEDINK = 0xFF2E7D32.toInt()
+        const val HEADER = 0xFFE3EBF3.toInt()
+        const val PREVIOUS = 0xFFF1F4F7.toInt()
+        const val BLANK = 0xFFFCE2D2.toInt()
+        const val MANUAL = 0xFFDCEAFB.toInt()
+        const val LOOKUP = 0xFFFFF1B8.toInt()
+        const val CALCULATED = 0xFFE7EAEE.toInt()
     }
 }
