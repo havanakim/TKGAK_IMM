@@ -15,8 +15,8 @@ android {
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "com.bsd.akProd.MonoFullPhotoInstrumentation"
-        versionCode = 28
-        versionName = "1.3.17"
+        versionCode = 29
+        versionName = "1.3.18"
         mapOf("DB_IP" to "", "DB_PORT" to "1433", "DB_NAME" to "", "DB_USER" to "",
             "DB_PASSWORD" to "", "DB_CLASSES" to "net.sourceforge.jtds.jdbc.Driver",
             "DB_AUTH_NAME" to "JSAK_ERP").forEach { (key, fallback) ->
@@ -48,5 +48,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("org.opencv:opencv:4.13.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     testImplementation(libs.junit)
 }

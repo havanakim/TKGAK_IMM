@@ -20,6 +20,9 @@ class MainActivity : AppCompatActivity() {
             "작업자: $user $name   ·   버전 v${BuildConfig.VERSION_NAME}"
         // Photos kept on this device before the DB table existed, or after a failed upload, go up now.
         CaptureOriginals.uploadPending(filesDir, user)
+        // 공정일지 saved on this tablet go to the server: hourly in batch, and once now in the background.
+        JournalSync.schedule(applicationContext)
+        Thread { runCatching { JournalSync.push(applicationContext, interactive = true) } }.start()
 
         fun open(target: Class<*>, history: Boolean = false, screenType: String = "") {
             startActivity(Intent(this, target).apply {

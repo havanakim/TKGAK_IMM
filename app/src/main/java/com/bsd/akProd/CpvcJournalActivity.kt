@@ -95,8 +95,9 @@ class CpvcJournalActivity : AppCompatActivity() {
                 captureList(form, pending = true)
             } else if (savedInstanceState.getBoolean("sourceSelection")) {
                 sourceSelection(form.optString("date"), form.optString("machine"))
-            } else if (savedInstanceState.getBoolean("detail") && id != null) {
-                detail(InjectionJournalStore.Entry(id, source, form))
+            } else if (savedInstanceState.getBoolean("detail")) {
+                // A journal only on the server (another 사번's) has no row here: it comes back read-only.
+                detail(id?.let(store::byId) ?: InjectionJournalStore.Entry(id ?: 0, source, form))
             } else {
                 editor(form, id, source, draftChecked = true)
             }
@@ -136,7 +137,9 @@ class CpvcJournalActivity : AppCompatActivity() {
     ) {
         val source = "$requestId:paired"
         runTask({
-            val existing = store.fromSource(owner, source)
+            // Registered before, on this tablet or on another one (then copied here to edit).
+            val existing = store.fromSource(owner, source) ?: runCatching { JournalServer.fromSource(owner, source) }
+                .getOrNull()?.let { store.adopt(owner, it) }
             if (existing != null) return@runTask existing
             val pair = selectedPair ?: CaptureSaveRepository.journalSourcePair(owner, requestId)
             checkNotNull(pair) { "같은 작업일·호기·차수의 사출·보압과 계량·흘림방지 자료를 모두 저장하세요." }
@@ -497,7 +500,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         button("작성한 공정일지 조회") { list() }
         runTask({
             val page = CaptureSaveRepository.journalSources(owner, day, dayTo, machine, offset)
-            val registered = store.registeredCaptureIds(owner)
+            val registered = store.registeredCaptureIds(owner) +
+                runCatching { JournalServer.registeredCaptureIds(owner) }.getOrDefault(emptySet())
             page.sources.filterNot { it.id in registered }
                 .map { it to sourceProblem(it.injection, it.metering) } to page.hasMore
         }) { (sources, hasMore) ->
@@ -610,14 +614,15 @@ class CpvcJournalActivity : AppCompatActivity() {
         status.text = "목록 조회 중…"
         listJob = lifecycleScope.launch {
             try {
-                val rows = withContext(Dispatchers.IO) {
-                    store.list(
-                        owner,
-                        day,
-                        selectedMachine
-                    )
-                }.filter { selectedShift.isBlank() || it.form.optString("shift") == selectedShift }
-                status.text = message
+                val (all, fromServer) = withContext(Dispatchers.IO) { journalRows(day, selectedMachine) }
+                val rows = all.filter { selectedShift.isBlank() || it.form.optString("shift") == selectedShift }
+                val waiting = withContext(Dispatchers.IO) { store.pendingCount() }
+                status.text = listOf(
+                    message,
+                    if (fromServer) "" else "서버에 연결하지 못해 이 태블릿에 저장한 본인 일지만 표시합니다.",
+                    if (waiting > 0) "서버 등록 대기 ${waiting}건${if (JournalSync.batchMode(applicationContext)) " · 네트워크가 느려 1시간마다 일괄 업로드합니다" else ""}." else ""
+                ).filter(String::isNotBlank).joinToString("\n")
+                if (waiting > 0) compactButton("대기 ${waiting}건 지금 서버 등록", nav) { uploadNow(selected) }
                 val sheet = JournalEntrySheet(this@CpvcJournalActivity, listHost)
                 val head = sheet.row()
                 for ((title, span) in listOf(
@@ -639,7 +644,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 for (entry in rows) {
                     val form = entry.form
                     val fill =
-                        if (entry.id == selected?.id) JournalEntrySheet.MANUAL else Color.WHITE
+                        if (selected != null && sameJournal(entry, selected)) JournalEntrySheet.MANUAL else Color.WHITE
                     val row = sheet.row()
                     sheet.text(row, form.optString("date"), 2, fill, false)
                     sheet.text(row, form.optString("time"), 1, fill, false)
@@ -655,7 +660,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                         fill,
                         false
                     ).gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                    sheet.text(row, form.optString("writerName").ifBlank { owner }, 2, fill, false)
+                    sheet.text(row, form.optString("writerName").ifBlank { entry.owner.ifBlank { owner } } +
+                        if (entry.pending) "\n(서버 대기)" else "", 2, fill, false)
                     // Original photos: the injection capture lives on the form, metering and 온도 under their own keys.
                     val metering = form.optString(meteringImageKey)
                     val temperature = form.optString(temperatureImageKey)
@@ -686,8 +692,14 @@ class CpvcJournalActivity : AppCompatActivity() {
                     else sheet.text(row, "—", 1, fill, false)
                 }
                 val current =
-                    selected?.let { chosen -> rows.firstOrNull { it.id == chosen.id } ?: chosen }
+                    selected?.let { chosen -> rows.firstOrNull { sameJournal(it, chosen) } ?: chosen }
                 if (current != null) showDetail(detailHost, current)
+                // Saves waiting for the server go up now unless the network was slow (then the hourly batch does it).
+                if (waiting > 0 && !JournalSync.batchMode(applicationContext)) {
+                    val report = withContext(Dispatchers.IO) { JournalSync.push(applicationContext, interactive = true) }
+                    if (report.sent > 0) list(listOf(message, syncNote(report)).filter(String::isNotBlank).joinToString("\n"), selected)
+                    else syncNote(report).takeIf(String::isNotBlank)?.let { status.text = it }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -696,18 +708,62 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
     }
 
-    /** Only the registrant (the 사번 that saved the journal) may delete it. */
+    /**
+     * Journals for the 조회 list: every 사번's from the server, with this tablet's saves not uploaded yet in place of
+     * (or added to) the server copy and its deletes not uploaded yet left out. Without the server: this tablet's own
+     * journals only (second value false). Runs on the IO thread.
+     */
+    private fun journalRows(day: String, machine: String): Pair<List<InjectionJournalStore.Entry>, Boolean> {
+        val local = store.list(owner, day, machine)
+        val server = runCatching { JournalServer.search(day, machine) }
+            .onFailure { CaptureDbLog.write("journal list from server failed ${it.javaClass.simpleName}: ${it.message}") }
+            .getOrNull() ?: return local to false
+        val unsent = store.unsent()
+        val unsentIds = unsent.map { it.entry.uid }.toSet()
+        val localById = local.associateBy { it.uid }
+        fun matches(form: JSONObject) = (day.isEmpty() || form.optString("date") == day) &&
+            (machine.isEmpty() || form.optString("machine") == machine)
+        val rows = server.filter { it.uid !in unsentIds }.map { localById[it.uid] ?: it } +
+            unsent.filter { !it.deleted && matches(it.entry.form) }.map { it.entry }
+        return rows.sortedWith(compareByDescending<InjectionJournalStore.Entry> { it.form.optString("date") }
+            .thenByDescending { it.form.optString("time") }) to true
+    }
+
+    private fun sameJournal(a: InjectionJournalStore.Entry, b: InjectionJournalStore.Entry) =
+        if (a.uid.isNotBlank() && b.uid.isNotBlank()) a.uid == b.uid else a.id > 0 && a.id == b.id
+
+    private fun syncNote(report: JournalSync.Report): String = when {
+        report.missingTable -> "서버 공정일지 테이블이 없어 이 태블릿에 보관합니다(대기 ${report.left}건)."
+        report.busy -> "서버 등록 중입니다."
+        report.left == 0 && report.sent > 0 -> "서버 등록을 마쳤습니다(${report.sent}건)."
+        report.slow -> "네트워크가 느려 1시간마다 일괄 업로드합니다(대기 ${report.left}건)."
+        report.error != null -> "서버 등록에 실패했습니다. 1시간마다 다시 올립니다(대기 ${report.left}건)."
+        else -> ""
+    }
+
+    /** 대기 n건 지금 서버 등록: sends everything waiting now, even in batch mode. */
+    private fun uploadNow(selected: InjectionJournalStore.Entry?) {
+        runTask({ JournalSync.push(applicationContext, interactive = false) }) { report ->
+            list(syncNote(report), selected)
+        }
+    }
+
+    /** Only the registrant (the 사번 that saved the journal) may edit or delete it. */
     private fun canDelete(entry: InjectionJournalStore.Entry) =
         entry.owner.isNotBlank() && entry.owner == owner
+
+    /** The registrant's journal with its row on this tablet: one saved on another tablet is copied here first. */
+    private fun local(entry: InjectionJournalStore.Entry) =
+        if (entry.id > 0) entry else store.adopt(owner, entry)
 
     private fun confirmDelete(entry: InjectionJournalStore.Entry) {
         if (!canDelete(entry)) {
             status.text = "등록자만 삭제할 수 있습니다."
             return
         }
-        AlertDialog.Builder(this).setTitle("공정일지 삭제").setMessage("선택한 일지를 이 기기에서 삭제하시겠습니까?")
+        AlertDialog.Builder(this).setTitle("공정일지 삭제").setMessage("선택한 일지를 삭제하시겠습니까?\n서버에서도 삭제되어 다른 사람의 조회에서도 사라집니다.")
             .setNegativeButton("취소", null).setPositiveButton("삭제") { _, _ ->
-                runTask({ store.delete(owner, entry.id) }) {
+                runTask({ store.delete(owner, local(entry).id) }) {
                     list("공정일지를 삭제했습니다.")
                 }
             }.show()
@@ -729,7 +785,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         var printable: View? = null
         compactButton("출력", header) { printJournal(form, printable) }
-        compactButton("수정", header) { editor(form, entry.id, entry.source) }
+        if (canDelete(entry)) compactButton("수정", header) {
+            if (entry.id > 0) editor(form, entry.id, entry.source)
+            else runTask({ local(entry) }) { mine -> editor(mine.form, mine.id, mine.source) }
+        }
         if (canDelete(entry)) compactButton("삭제", header) { confirmDelete(entry) }
         val info = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -1218,11 +1277,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 .setNegativeButton("계속 작성", null).setPositiveButton("취소") { _, _ ->
                     saveDraft = { false }
                     drafts.delete(owner, id, source)
-                    if (id == null) list() else detail(
-                        InjectionJournalStore.Entry(
-                            id, source, original
-                        )
-                    )
+                    if (id == null) list() else detail(store.byId(id) ?: InjectionJournalStore.Entry(id, source, original))
                 }.show()
         }
         val saveButton = action("저장") {}

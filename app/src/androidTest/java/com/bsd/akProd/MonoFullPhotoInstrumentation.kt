@@ -25,6 +25,7 @@ class MonoFullPhotoInstrumentation: Instrumentation() {
         if(positions) { PositionPhotoCheck.run(this,context,targetContext); return }
         if(colored1119) { ColoredMeteringPhotoCheck.run(this,context,targetContext); return }
         if(coloredInjection) { ColoredMeteringPhotoCheck.run(this,context,targetContext,true); return }
+        if(arguments?.getString("journal")=="true") { JournalStoreCheck.run(this,targetContext); return }
         arguments?.getString("colored")?.let { ColoredPhotoCheck.run(this,context,targetContext,it); return }
         arguments?.getString("temperature")?.let { TemperaturePhotoCheck.run(this,context,targetContext,it); return }
         arguments?.getString("variants")?.let { P02Variants.run(this,context,targetContext,it); return }
