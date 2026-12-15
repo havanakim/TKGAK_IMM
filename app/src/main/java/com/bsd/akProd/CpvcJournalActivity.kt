@@ -1639,9 +1639,11 @@ class CpvcJournalActivity : AppCompatActivity() {
             backgroundTintList = ColorStateList.valueOf(JournalEntrySheet.HMIINK)
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
-            (layoutParams as LinearLayout.LayoutParams).apply {
-                marginEnd = 0; marginStart = dp(4)
-            }
+            // Large: the 품목 input gives up 40% of its line to it (품목 text is short, "분류 / 상세").
+            textSize = 18f
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(0, -2, .65f).apply { marginEnd = 0; marginStart = dp(6) }
         }
         val labels = original.optJSONObject("labels") ?: JSONObject()
         // Source photo and extracted-value buttons share one compact row under the form.
