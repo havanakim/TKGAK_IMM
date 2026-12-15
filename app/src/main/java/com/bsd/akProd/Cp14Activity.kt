@@ -287,8 +287,7 @@ class Cp14Activity : AppCompatActivity() {
             PbJournal.sections(page).forEach { (title, items) ->
                 // PB 공정관리일지 order; typed-in items (C/T, 온도, 중량, 비고 …) are not read from the photo.
                 val firstChild = body.childCount
-                label(title + if (items.none { it.ocr }) " · 직접 입력" else "", 20f)
-                val grid = registrationLayout.fieldGrid()
+                val grid = registrationLayout.fieldGrid(title + if (items.none { it.ocr }) " · 직접 입력" else "")
                 items.forEach { addField(grid, it.key, it.label, it.numeric, page) }
                 // Keyed by screen: MIRACON-I and S5~S1 share section titles (배압, 계량 속도, 계량 위치).
                 groupViews["$page|$title"] = (firstChild until body.childCount).map { body.getChildAt(it) }
@@ -296,19 +295,19 @@ class Cp14Activity : AppCompatActivity() {
         }
         else (Cp14TableReader.stages + Cp14TableReader.miraconStages).forEach { stage ->
             val firstChild = body.childCount
-            label(Cp14TableReader.stageName(stage), 20f)
-            val grid = registrationLayout.fieldGrid()
+            val grid = registrationLayout.fieldGrid(Cp14TableReader.stageName(stage))
             Cp14TableReader.labels.filterKeys { Cp14TableReader.prefix(it) == stage }
                 .forEach { (key, title) -> addField(grid, key, title) }
             groupViews[stage] = (firstChild until body.childCount).map { body.getChildAt(it) }
         }
+        registrationLayout.compactTitles()
         // The keyboard's 다음 goes to the next cell beside it, in screen order (hidden pages are skipped).
         pageFields.values.forEach { FieldGrid.chainNext(it.values.toList()) }
         confirmed = CheckBox(this).apply { id = 23000; text = "입력값을 확인했으며 빈 항목은 null로 등록합니다." }
         body.addView(confirmed); editing.add(confirmed)
-        // Bottom buttons as on the 온도 screen: 닫기 and 서버 등록 side by side. A new capture starts by closing
+        // Bottom buttons side by side: 일지에 반영 on the left, 닫기 on the right. A new capture starts by closing
         // this screen and opening it again.
-        actionRow("닫기" to { finish() }, "서버 등록" to { save() })
+        actionRow("일지에 반영" to { save() }, "닫기" to { finish() })
         saveStatus = label("서버에는 수치만 등록합니다. 000·000.0은 숫자 0이며, 빈 항목은 null로 등록합니다.")
         requestId = state?.getString("requestId") ?: requestId
         capturedAt = state?.getString("capturedAt").orEmpty()
@@ -399,6 +398,8 @@ class Cp14Activity : AppCompatActivity() {
                         android.view.View.VISIBLE else android.view.View.GONE
             }
         }
+        // Groups with the same items as the visible group above share its title line.
+        registrationLayout.compactTitles()
         headerChooser.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,

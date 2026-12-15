@@ -194,6 +194,26 @@ object ColoredHmiOcr {
                                 cellRead(LcdOcrPipeline.recognize(korean,big),big.width,big.height,RectF(0f,0f,1f,1f),"red-free-korean")
                             } finally { big.recycle(); clean.recycle() }
                         }
+                        // A red block behind the digits only, with thin dark digits: the block alone, stretched to
+                        // black on white.
+                        redDigits(rawCell)?.let { red ->
+                            val digits=red.image; val local=red.local
+                            // Bare upright strokes only: read from their shape. One vote, so it counts only when
+                            // another reading of the cell agrees.
+                            red.ones?.let { ones ->
+                                addVote(index,ones,RectF(cellRoi.left+local.left*cellRoi.width(),cellRoi.top+local.top*cellRoi.height(),
+                                    cellRoi.left+local.right*cellRoi.width(),cellRoi.top+local.bottom*cellRoi.height()))
+                                log.append("$key red-ones=$ones\n")
+                            }
+                            val scale=(120f/digits.height).coerceAtLeast(3f)
+                            val big=Bitmap.createScaledBitmap(digits,(digits.width*scale).toInt(),(digits.height*scale).toInt(),true)
+                            try {
+                                val latinText=LcdOcrPipeline.recognize(latin,big); val koreanText=LcdOcrPipeline.recognize(korean,big)
+                                log.append("$key red-digits raw=[${latinText.text.replace('\n',' ')}] korean=[${koreanText.text.replace('\n',' ')}]\n")
+                                cellRead(latinText,big.width,big.height,local,"red-digits")
+                                cellRead(koreanText,big.width,big.height,local,"red-digits-korean")
+                            } finally { big.recycle(); digits.recycle() }
+                        }
                         if(votes[key].orEmpty().keys.any { it.any { c -> c in "89" } }) {
                             val rawLarge=Bitmap.createScaledBitmap(rawCell,rawCell.width*3,rawCell.height*3,true)
                             try {
@@ -310,16 +330,14 @@ private fun labelColumns(read: List<Pair<RectF, String?>>, titles: List<String>,
         .map { RectF(it.left, it.top, it.right, it.bottom) to it.stage }
 
 /**
- * A gray copy of [cell] taken from its red channel, or null when the cell is not an alarm cell (less than
- * a sixth of it red).
+ * A gray copy of [cell] taken from its red channel, or null when the cell is not an alarm cell
+ * ([ColorRed.alarmCell]).
  */
 internal fun redFree(cell: Bitmap): Bitmap? {
     val w = cell.width; val h = cell.height
     if (w < 4 || h < 4) return null
     val pixels = IntArray(w * h); cell.getPixels(pixels, 0, w, 0, 0, w, h)
-    var red = 0
-    for (i in pixels.indices) if (ColorRed.isRed(pixels[i])) red++
-    if (red < pixels.size / 6) return null
+    if (ColorRed.alarmBox(pixels, w, h) == null) return null
     // Gray from the red channel alone: the red background and the light frame are bright there, the dark digits stay
     // dark, and their anti-aliased edges keep their natural shading (pure white or black lost the dotted 0).
     for (i in pixels.indices) { val r = pixels[i] shr 16 and 255; pixels[i] = (0xFF shl 24) or (r shl 16) or (r shl 8) or r }
@@ -332,6 +350,105 @@ internal object ColorRed {
         val r = argb shr 16 and 255; val g = argb shr 8 and 255; val b = argb and 255
         return r >= 120 && r >= g * 1.6f && r >= b * 1.6f
     }
+
+    /**
+     * Whether the cell's [pixels] ([w] x [h]) show an alarm: a solid red block behind the digits. The block may cover
+     * the whole cell or only the digits (사출1 속도 "11": 34x21 px in a 107x42 cell, 15% of it), so it is told by its
+     * shape: red is at least 1/25 of the cell, fills at least half of its own bounding box, and that box is at least a
+     * third of the cell tall. Thin red strokes (red text, a red frame line) fill little of their box.
+     */
+    fun alarmCell(pixels: IntArray, w: Int, h: Int): Boolean = alarmBox(pixels, w, h) != null
+
+    /** The red block of an alarm cell as (left, top, right, bottom), inclusive, or null ([alarmCell]). */
+    fun alarmBox(pixels: IntArray, w: Int, h: Int): IntArray? {
+        var red = 0; var left = w; var right = -1; var top = h; var bottom = -1
+        for (y in 0 until h) for (x in 0 until w) if (isRed(pixels[y * w + x])) {
+            red++
+            if (x < left) left = x; if (x > right) right = x
+            if (y < top) top = y; if (y > bottom) bottom = y
+        }
+        if (red == 0 || red * 25 < w * h) return null
+        val boxW = right - left + 1; val boxH = bottom - top + 1
+        return if (red * 2 >= boxW * boxH && boxH * 3 >= h) intArrayOf(left, top, right, bottom) else null
+    }
+
+    /**
+     * Gray levels for the dark digits on an alarm's red block: inside [box] the red channel is stretched so the red
+     * becomes white and the darkest strokes black (thin 1s, 135 against 230, were too faint to read); outside it is
+     * white. Returns the [w] x [h] gray values.
+     */
+    fun stretchedDigits(pixels: IntArray, w: Int, h: Int, box: IntArray): IntArray {
+        val reds = mutableListOf<Int>()
+        for (y in box[1]..box[3]) for (x in box[0]..box[2]) reds.add(pixels[y * w + x] shr 16 and 255)
+        reds.sort()
+        val dark = reds[reds.size / 20]; val background = reds[reds.size / 2]
+        val range = (background - dark).coerceAtLeast(1)
+        return IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) 255
+            else (((pixels[i] shr 16 and 255) - dark) * 255 / range).coerceIn(0, 255)
+        }
+    }
+
+    /**
+     * "1", "11" or "111" when the stretched block ([gray] from [stretchedDigits], [box] as from [alarmBox]) holds only
+     * that many narrow upright strokes, else null. ML Kit returns nothing for bare bars (사출1 속도 "11" on red). A
+     * stroke is a run of columns inked over at least half the block's height, at most a third of that height wide; the
+     * columns between strokes must be nearly empty, which keeps out a 0 (its sides are joined top and bottom).
+     */
+    fun ones(gray: IntArray, w: Int, box: IntArray): String? {
+        val left = box[0]; val right = box[2]; val top = box[1]; val bottom = box[3]
+        val height = bottom - top + 1
+        val ink = IntArray(right - left + 1) { c -> (top..bottom).count { y -> gray[y * w + left + c] < 110 } }
+        val strokes = mutableListOf<IntRange>()
+        var start = -1
+        for (c in 0..ink.size) {
+            val tall = c < ink.size && ink[c] * 2 >= height
+            if (tall && start < 0) start = c
+            if (!tall && start >= 0) { strokes.add(start until c); start = -1 }
+        }
+        if (strokes.size !in 1..3 || strokes.any { it.count() * 3 > height }) return null
+        // Outside the strokes (a column of margin each side for their soft edges): at most a little ink per column.
+        val near = strokes.flatMap { (it.first - 1)..(it.last + 1) }.toSet()
+        val stray = ink.indices.filter { it !in near }.sumOf { ink[it] }
+        if (stray * 10 > (ink.size - near.size).coerceAtLeast(1) * height) return null
+        // Between strokes, column by column: a 0's walls are joined by its top and bottom bars (more than a sixth of
+        // the height inked) and this font's 0 has a centre dot (ink in the middle third); a 1's flag is small and high.
+        val middle = (top + height / 3)..(bottom - height / 3)
+        for (c in (strokes.first().last + 2)..(strokes.last().first - 2)) {
+            if (c in near) continue
+            if (ink[c] * 6 > height) return null
+            if (middle.any { y -> gray[y * w + left + c] < 110 }) return null
+        }
+        return "1".repeat(strokes.size)
+    }
+}
+
+/**
+ * The digits of an alarm cell as black on white ([ColorRed.stretchedDigits]) with a white margin, and where that
+ * image lies in [cell] (fractions of its width and height, reaching past it by the margin); null when [cell] is not
+ * an alarm cell.
+ */
+internal class RedDigits(val image: Bitmap, val local: RectF, val ones: String?)
+
+internal fun redDigits(cell: Bitmap): RedDigits? {
+    val w = cell.width; val h = cell.height
+    if (w < 4 || h < 4) return null
+    val pixels = IntArray(w * h); cell.getPixels(pixels, 0, w, 0, 0, w, h)
+    val box = ColorRed.alarmBox(pixels, w, h) ?: return null
+    val gray = ColorRed.stretchedDigits(pixels, w, h, box)
+    val ones = ColorRed.ones(gray, w, box)
+    // Only the block with a margin of its own height: ML Kit reads a lone short number better with room around it.
+    val margin = box[3] - box[1] + 1
+    val outW = box[2] - box[0] + 1 + margin * 2; val outH = box[3] - box[1] + 1 + margin * 2
+    val out = IntArray(outW * outH) { 0xFFFFFFFF.toInt() }
+    for (y in box[1]..box[3]) for (x in box[0]..box[2]) {
+        val v = gray[y * w + x]
+        out[(y - box[1] + margin) * outW + (x - box[0] + margin)] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+    }
+    val local = RectF((box[0] - margin).toFloat() / w, (box[1] - margin).toFloat() / h,
+        (box[2] + 1 + margin).toFloat() / w, (box[3] + 1 + margin).toFloat() / h)
+    return RedDigits(Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888), local, ones)
 }
 
 internal object SplitZero {

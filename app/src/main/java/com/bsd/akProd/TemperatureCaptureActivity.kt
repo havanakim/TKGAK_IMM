@@ -142,8 +142,9 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             panel.addView(this)
         }
         FieldGrid.chainNext(inputs.values.toList())
-        button("닫기", actions) { finish() }
+        // Same labels and order as the HMI capture screens: 일지에 반영 on the left, 닫기 on the right.
         button("일지에 반영", actions) { applyToJournal() }
+        button("닫기", actions) { finish() }
         savedInstanceState?.getString("values")?.let { saved ->
             val values = JSONObject(saved)
             inputs.forEach { (key, input) -> input.setText(values.optString(key)) }

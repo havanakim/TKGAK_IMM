@@ -177,8 +177,7 @@ open class Cp3Activity : AppCompatActivity() {
             })
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
         Cp3TableReader.groupsFor(recordPage).forEach { stage ->
-            label(Cp3TableReader.stageName(stage), 20f)
-            val grid = registrationLayout.fieldGrid()
+            val grid = registrationLayout.fieldGrid(Cp3TableReader.stageName(stage))
             activeLabels().filterKeys { it.startsWith(stage + "_") }
                 .forEach { (key, title) ->
                     val cell = grid.cell(title.substringAfter(" · "))
@@ -230,13 +229,15 @@ open class Cp3Activity : AppCompatActivity() {
                     }
                 }
         }
+        // Stages with the same items share one title line.
+        registrationLayout.compactTitles()
         // The keyboard's 다음 goes to the next cell beside it, in screen order.
         FieldGrid.chainNext(fields.values.toList())
         confirmed = CheckBox(this).apply { id = 23000; text = "입력값을 확인했으며 빈 항목은 null로 등록합니다." }
         body.addView(confirmed); editing.add(confirmed)
-        // Bottom buttons as on the 온도 screen: 닫기 and 서버 등록 side by side. A new capture starts by closing
+        // Bottom buttons side by side: 일지에 반영 on the left, 닫기 on the right. A new capture starts by closing
         // this screen and opening it again.
-        actionRow("닫기" to { finish() }, "서버 등록" to { save() })
+        actionRow("일지에 반영" to { save() }, "닫기" to { finish() })
         saveStatus = label("서버에는 수치만 등록합니다. 000·000.0은 숫자 0이며, 빈 항목은 null로 등록합니다.")
         requestId = state?.getString("requestId") ?: requestId
         capturedAt = state?.getString("capturedAt").orEmpty()

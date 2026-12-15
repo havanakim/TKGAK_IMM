@@ -47,8 +47,15 @@ internal class CaptureRegistrationLayout(activity: AppCompatActivity, private va
         imagePanel.addView(preview, params)
     }
 
-    fun fieldGrid() = FieldGrid(form.context, form, availableWidthPx =
-        if (split) (widthDp * density / 2).toInt() else form.resources.displayMetrics.widthPixels)
+    private val grids = mutableListOf<FieldGrid>()
+
+    /** A grid of input cells; with [heading], the group's title takes the first column of its row. */
+    fun fieldGrid(heading: String? = null) = FieldGrid(form.context, form, cellDp = if (heading == null) 96 else 80,
+        availableWidthPx = if (split) (widthDp * density / 2).toInt() else form.resources.displayMetrics.widthPixels,
+        heading = heading).also { grids.add(it) }
+
+    /** Item titles only where they change from the visible group above ([FieldGrid.showTitlesWhereTheyChange]). */
+    fun compactTitles() = FieldGrid.showTitlesWhereTheyChange(grids)
 
     fun revealResults(anchor: View) {
         if (split) formScroll.post { formScroll.smoothScrollTo(0, anchor.top) }
