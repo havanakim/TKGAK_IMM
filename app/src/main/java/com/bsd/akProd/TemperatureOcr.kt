@@ -42,7 +42,7 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
             else TemperatureReader.readWords(all) + listOfNotNull(oilHeader?.let { h ->
                 TemperatureReader.readOil(h, all)?.let { TemperatureReader.OIL to it } })
             val read = found.mapNotNull { (key, w) ->
-                val raw = OcrNumericGlyphs.canonical(w.text)
+                val raw = if (color) ColorTemperatureReader.digits(w.text) else OcrNumericGlyphs.canonical(w.text)
                 // Mono only: the source-pixel zero check of the table reader. The slashed 0 of this font is read as 8
                 // (190 read 198), a real 8 (185) keeps its stacked holes. A "fix" adding 8/9s is refused.
                 val fixed = if (color) null else CaptureNumberCorrection.correct(image, w.left, w.top, w.right, w.bottom, w.text, null,
@@ -71,22 +71,39 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         if (color) {
             val boxes = ColorTemperatureReader.cellBoxes(words(original)).filterKeys { it !in result }
             for ((key, box) in boxes) {
-                val readings = listOf(false, true).map { contrast -> readCell(latin, box, contrast) }
+                // Plain and contrast crops; a red alarm cell (설정 202 on red) also from its red channel.
+                val readings = listOf(false, true).map { contrast -> readCell(latin, box, contrast) } +
+                    listOfNotNull(readCell(latin, box, contrast = false, red = true))
                 log.append("[온도 칸 다시 읽기] $key $readings\n")
-                val value = readings.first()
-                if (value != null && readings.all { it == value }) result[key] = value
+                // These readings and the full-photo ones together: a value read at least twice and more often than
+                // any other (170 by the photo and the plain crop, the contrast crop reading nothing).
+                val tally = votes[key].orEmpty().toMutableMap()
+                readings.filterNotNull().forEach { tally[it] = (tally[it] ?: 0) + 1 }
+                val ranked = tally.entries.sortedByDescending { it.value }
+                val value = ranked.firstOrNull()?.takeIf { it.value >= 2 && (ranked.getOrNull(1)?.value ?: 0) < it.value }?.key
+                if (value != null) {
+                    // This font's 0 is read as 9 or 8 in an enlarged cell (170 as 179): a reading of the cell that
+                    // differs only by having 0 there is kept instead.
+                    val zero = tally.keys.firstOrNull { ZeroCandidateAgreement.supersedes(it, value) }
+                    if (zero != null) log.append("[온도 칸 0 우선] $key $value -> $zero\n")
+                    result[key] = zero ?: value
+                }
             }
         }
         return result.also { log.append("[온도 결과] $it\n") }
     }
 
-    /** One cell cut from the photo, enlarged to ~120 px high on a black margin, read as a 1–4 digit number. */
-    private suspend fun readCell(latin: TextRecognizer, box: Cp14TableReader.Word, contrast: Boolean): String? {
+    /**
+     * One cell cut from the photo, enlarged to ~120 px high on a black margin, read as a 1–4 digit number. With [red],
+     * only an alarm cell (red behind the digits) is read, from its red channel ([redFree]); any other gives null.
+     */
+    private suspend fun readCell(latin: TextRecognizer, box: Cp14TableReader.Word, contrast: Boolean, red: Boolean = false): String? {
         val left = (box.left * image.width).toInt().coerceIn(0, image.width - 1)
         val top = (box.top * image.height).toInt().coerceIn(0, image.height - 1)
         val right = (box.right * image.width).toInt().coerceIn(left + 1, image.width)
         val bottom = (box.bottom * image.height).toInt().coerceIn(top + 1, image.height)
-        val crop = Bitmap.createBitmap(image, left, top, right - left, bottom - top)
+        val cut = Bitmap.createBitmap(image, left, top, right - left, bottom - top)
+        val crop = if (!red) cut else (redFree(cut).also { if (cut !== image) cut.recycle() } ?: return null)
         val scale = 120f / crop.height
         val scaled = Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt().coerceAtLeast(1), 120, true)
         val source = if (contrast) withContext(Dispatchers.Default) { MonoTableOcr.contrast(scaled) } else scaled
@@ -106,7 +123,7 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         fun clean(raw: String) = raw.replace(Regex("\\s"), "").replace('Ø', '0').replace('ø', '0')
         return try {
             val raw = LcdOcrPipeline.recognize(latin, padded).text
-            log.append("[온도 칸 OCR] ${box.text}${if (contrast) " 대비" else ""} '${raw.replace("\n", " ")}'\n")
+            log.append("[온도 칸 OCR] ${box.text}${if (contrast) " 대비" else ""}${if (red) " 빨강" else ""} '${raw.replace("\n", " ")}'\n")
             val text = clean(raw).takeIf { it.isNotEmpty() } ?: run {
                 val repeated = clean(LcdOcrPipeline.recognize(latin, tiled).text)
                 log.append("[온도 칸 OCR 반복] ${box.text}${if (contrast) " 대비" else ""} '$repeated'\n")

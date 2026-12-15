@@ -50,16 +50,25 @@ object ColorTemperatureReader {
         }
     }
 
+    /**
+     * A cell's text with the letters OCR gives for this font's digits made digits: T, I, l and | are 1 ("T68" is 168
+     * on the 12/15 tablet photo), then [OcrNumericGlyphs.canonical] (O → 0, B → 8).
+     */
+    fun digits(text: String): String = OcrNumericGlyphs.canonical(text.trim().replace(Regex("[TIl|]"), "1"))
+
+    /** The number a cell's text shows, or null. */
+    fun value(text: String): String? = Cp14TableReader.number(digits(text))
+
     /** 현재온도 per column found, e.g. {NH=16, H4=15, …, OIL_TEMP=18}. */
     fun read(words: List<Cp14TableReader.Word>): Map<String, String> =
-        readWords(words).mapNotNull { (key, w) -> Cp14TableReader.number(OcrNumericGlyphs.canonical(w.text))?.let { key to it } }.toMap()
+        readWords(words).mapNotNull { (key, w) -> value(w.text)?.let { key to it } }.toMap()
 
     /** Key prefix of a 설정온도 (journal s.p row), e.g. SP_NH. */
     const val SET_POINT = "SP_"
 
     /** 설정온도 per heater found, keyed SP_NH, SP_H4 … (the journal's s.p row). */
     fun readSet(words: List<Cp14TableReader.Word>): Map<String, String> =
-        readSetWords(words).mapNotNull { (key, w) -> Cp14TableReader.number(OcrNumericGlyphs.canonical(w.text))?.let { key to it } }.toMap()
+        readSetWords(words).mapNotNull { (key, w) -> value(w.text)?.let { key to it } }.toMap()
 
     /** The 현재온도 word above each header (the nearest number over its column), all on one row. */
     fun readWords(words: List<Cp14TableReader.Word>): Map<String, Cp14TableReader.Word> = nearestRow(words, above = true, headers(words))
@@ -76,13 +85,15 @@ object ColorTemperatureReader {
         val heaters = TemperatureReader.keys.mapNotNull { headers[it] }
         val pitch = heaters.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
         val rowHeight = headers.values.map { it.height }.average().toFloat()
-        val headerY = headers.values.map { it.y }.sorted()[headers.size / 2]
-        // Rows as read where possible; otherwise at the spacing of the photos (현재 ~2.2 rows above, 설정 ~1.9 below).
-        val currentY = readWords(words).values.map { it.y }.sorted().let { if (it.isEmpty()) headerY - rowHeight * 2.2f else it[it.size / 2] }
-        val setY = readSetWords(words).values.map { it.y }.sorted().let { if (it.isEmpty()) headerY + rowHeight * 1.9f else it[it.size / 2] }
+        // Each row's distance from the headers as read where possible (measured per column, so a tilted photo keeps its
+        // slope); otherwise at the spacing of the photos (현재 ~2.2 rows above, 설정 ~1.9 below).
+        fun offset(read: Map<String, Cp14TableReader.Word>, keyOf: (String) -> String, fallback: Float) =
+            read.map { (key, w) -> w.y - headers.getValue(keyOf(key)).y }.sorted().let { if (it.isEmpty()) fallback else it[it.size / 2] }
+        val currentOffset = offset(readWords(words), { it }, -rowHeight * 2.2f)
+        val setOffset = offset(readSetWords(words), { it.removePrefix(SET_POINT) }, rowHeight * 1.9f)
         fun box(key: String, x: Float, y: Float) = Cp14TableReader.Word(key, x - pitch * .42f, y - rowHeight * .9f, x + pitch * .42f, y + rowHeight * .9f)
-        return headers.map { (key, h) -> key to box(key, h.x, currentY) }.toMap() +
-            TemperatureReader.keys.mapNotNull { key -> headers[key]?.let { SET_POINT + key to box(SET_POINT + key, it.x, setY) } }
+        return headers.map { (key, h) -> key to box(key, h.x, h.y + currentOffset) }.toMap() +
+            TemperatureReader.keys.mapNotNull { key -> headers[key]?.let { SET_POINT + key to box(SET_POINT + key, it.x, it.y + setOffset) } }
     }
 
     private fun nearestRow(words: List<Cp14TableReader.Word>, above: Boolean,
@@ -91,16 +102,22 @@ object ColorTemperatureReader {
         val heaters = TemperatureReader.keys.mapNotNull { headers[it] }
         val pitch = heaters.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
         val rowHeight = headers.values.map { it.height }.average().toFloat()
-        val numbers = words.filter { it.text.trim().matches(Regex("[0-9OoBSIl|]{1,4}")) }
-        val nearest = headers.mapValues { (_, h) ->
-            val column = numbers.filter { abs(it.x - h.x) < pitch * .45f }
-            if (above) column.filter { it.bottom <= h.top + rowHeight * .3f && it.y > h.y - rowHeight * 4f }.maxByOrNull { it.y }
-            else column.filter { it.top >= h.bottom - rowHeight * .3f && it.y < h.y + rowHeight * 4f }.minByOrNull { it.y }
-        }.filterValues { it != null }.mapValues { it.value!! }
-        if (nearest.size < 3) return emptyMap()
-        val rowY = nearest.values.map { it.y }.sorted()[nearest.size / 2]
-        return nearest.filterValues {
-            abs(it.y - rowY) < it.height * .8f && Cp14TableReader.number(OcrNumericGlyphs.canonical(it.text)) != null
+        val numbers = words.filter { it.text.trim().matches(Regex("[0-9OoBSIlT|]{1,4}")) && value(it.text) != null }
+        // Every number of each column within four rows of its header on that side, with its distance from that header
+        // (per column, so a tilted photo does not split a row: Oil 24 sat higher than the heaters on the 12/15 photo).
+        val candidates = headers.flatMap { (key, h) ->
+            numbers.filter { abs(it.x - h.x) < pitch * .45f &&
+                if (above) it.bottom <= h.top + rowHeight * .3f && it.y > h.y - rowHeight * 4f
+                else it.top >= h.bottom - rowHeight * .3f && it.y < h.y + rowHeight * 4f
+            }.map { Triple(key, it, abs(it.y - h.y)) }
         }
+        // The row nearest the headers that at least two columns read. A column whose cell there was missed (a red
+        // 202, a "T68") stays empty to be read again in its place; the 편차 row under it never stands in for it.
+        val tolerance = rowHeight * .8f
+        fun columnsNear(d: Float) = candidates.filter { abs(it.third - d) < tolerance }
+        val first = candidates.map { it.third }.sorted().firstOrNull { d -> columnsNear(d).map { it.first }.distinct().size >= 2 }
+            ?: return emptyMap()
+        val center = columnsNear(first).map { it.third }.sorted().let { it[it.size / 2] }
+        return columnsNear(center).groupBy { it.first }.mapValues { (_, c) -> c.minBy { abs(it.third - center) }.second }
     }
 }

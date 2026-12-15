@@ -37,6 +37,24 @@ class ColorTemperatureReaderTest {
     }
 
     @Test
+    fun missedSetCellsAreNotTakenFromTheDeviationRow() {
+        // 12/15 tablet photo: 설정 202 on red and 168 read as "T68" were missed; the 편차 row (10) must not stand in.
+        val words = screen(all, photo).filterNot { it.text == "183" && it.top == .44f }
+            .map { if (it.text == "162" && it.top == .44f) it.copy(text = "T62") else it }
+        assertEquals(mapOf("SP_H4" to "0", "SP_H3" to "163", "SP_H2" to "162", "SP_H1" to "153"), ColorTemperatureReader.readSet(words))
+        assertEquals(mapOf("SP_H4" to "0", "SP_H3" to "163", "SP_H1" to "153"),
+            ColorTemperatureReader.readSet(screen(all, photo).filterNot { it.top == .44f && it.text in setOf("183", "162") }))
+    }
+
+    @Test
+    fun aTiltedPhotoKeepsOilInTheCurrentRow() {
+        // Rows slope up to the right (12/15 photo: Oil 24 sat .02 above the heaters' row): y falls .006 per column.
+        val tilted = screen(all, photo).map { it.copy(top = it.top - (it.x - .22f) * .075f, bottom = it.bottom - (it.x - .22f) * .075f) }
+        assertEquals("18", ColorTemperatureReader.read(tilted)["OIL_TEMP"])
+        assertEquals("16", ColorTemperatureReader.read(tilted)["NH"])
+    }
+
+    @Test
     fun placesAHeaderOcrMissed() {
         // H3 and Oil not read as headers: their columns come from the evenly spaced others.
         val read = ColorTemperatureReader.read(screen(listOf("Nozzle", "H4", "H2", "H1"), photo))

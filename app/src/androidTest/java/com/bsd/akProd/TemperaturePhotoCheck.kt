@@ -61,7 +61,7 @@ object TemperaturePhotoCheck {
                         text.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { e ->
                             e.boundingBox?.let { r -> Triple(e.text, r.exactCenterX() / image.width, r.exactCenterY() / image.height) to r }
                         }.filter { (t, _) -> t.third in 0.36f..0.52f }.sortedWith(compareBy({ (it.first.third * 50).toInt() }, { it.first.second }))
-                            .forEach { (t, r) -> report.append("  [단어] '${t.first}' x=%.3f y=%.3f h=%.3f\n".format(t.second, t.third, r.height().toFloat() / image.height)) }
+                            .forEach { (t, r) -> report.append("  [단어] '%s' x=%.3f y=%.3f h=%.3f\n".format(t.first, t.second, t.third, r.height().toFloat() / image.height)) }
                     }
                     val expected = entry.getJSONObject("values")
                     for (key in expected.keys()) {
