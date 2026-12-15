@@ -68,12 +68,15 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         }.toMap().toMutableMap()
         // Colored screen: a cell the full-photo OCR did not see at all (H2 16, H4 설정 0 on the 12/10 photo) is cut out
         // at its place in the table, enlarged and read again; kept only when the plain and contrast crops agree.
-        if (color) {
-            val boxes = ColorTemperatureReader.cellBoxes(words(original)).filterKeys { it !in result }
+        // Mono: a heater's 현재 온도 the full photo missed (NH 195 on the 11/30 PB photo) the same way, under its header.
+        run {
+            val boxes = (if (color) ColorTemperatureReader.cellBoxes(words(original)) else TemperatureReader.cellBoxes(words(original)))
+                .filterKeys { it !in result }
             for ((key, box) in boxes) {
                 // Plain and contrast crops; a red alarm cell (설정 202 on red) also from its red channel.
-                val readings = listOf(false, true).map { contrast -> readCell(latin, box, contrast) } +
-                    listOfNotNull(readCell(latin, box, contrast = false, red = true))
+                val readings = listOf(false, true).map { contrast -> readCell(latin, box, contrast) }
+                    .map { reading -> if (color || reading == null) reading else monoZero(key, box, reading) } +
+                    (if (color) listOfNotNull(readCell(latin, box, contrast = false, red = true)) else emptyList())
                 log.append("[온도 칸 다시 읽기] $key $readings\n")
                 // These readings and the full-photo ones together: a value read at least twice and more often than
                 // any other (170 by the photo and the plain crop, the contrast crop reading nothing).
@@ -91,6 +94,18 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
             }
         }
         return result.also { log.append("[온도 결과] $it\n") }
+    }
+
+    /**
+     * A mono cell reading through the source-pixel zero check of the full-photo passes: this font's slashed 0 is read
+     * as 8 (190 as 198). A "fix" adding 8/9s is refused.
+     */
+    private fun monoZero(key: String, box: Cp14TableReader.Word, reading: String): String {
+        val fixed = CaptureNumberCorrection.correct(image, box.left, box.top, box.right, box.bottom, reading, null, Cp14TableReader.MACHINE)
+            ?.takeIf { f -> f.count { it in "89" } <= reading.count { it in "89" } }
+            ?.let { Cp14TableReader.number(OcrNumericGlyphs.canonical(it)) }
+        if (fixed != null && fixed != reading) log.append("[온도 칸 0 보정] $key $reading -> $fixed\n")
+        return fixed ?: reading
     }
 
     /**

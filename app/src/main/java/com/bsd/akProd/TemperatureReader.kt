@@ -62,6 +62,23 @@ object TemperatureReader {
         return complete
     }
 
+    /**
+     * Where the 현재 온도 cell of each heater the row reading missed should be (normalized box), for reading it again:
+     * under its header at the distance the found cells of the row have from theirs (NH 195 was not seen at all on
+     * the 11/30 PB photo, so the 설정 195 under it had been the "first number" and was dropped).
+     */
+    fun cellBoxes(words: List<Cp14TableReader.Word>): Map<String, Cp14TableReader.Word> {
+        val headers = headers(words)
+        val read = readWords(words)
+        if (headers.isEmpty() || read.size < 2) return emptyMap()
+        val pitch = headers.values.sortedBy { it.x }.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
+        val offset = read.map { (key, w) -> w.y - headers.getValue(key).y }.sorted()[read.size / 2]
+        val half = read.values.map { it.height }.average().toFloat() * .9f
+        return headers.filterKeys { it !in read }.mapValues { (key, h) ->
+            Cp14TableReader.Word(key, h.x - pitch * .42f, h.y + offset - half, h.x + pitch * .42f, h.y + offset + half)
+        }
+    }
+
     /** 현재 온도 per heater found, e.g. {NH=194, H4=159, …}; empty when the headers or a single value row are not found. */
     fun read(words: List<Cp14TableReader.Word>): Map<String, String> =
         readWords(words).mapNotNull { (key, w) -> Cp14TableReader.number(OcrNumericGlyphs.canonical(w.text))?.let { key to it } }.toMap()

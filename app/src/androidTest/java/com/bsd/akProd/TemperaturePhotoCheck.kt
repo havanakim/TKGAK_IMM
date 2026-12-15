@@ -63,6 +63,16 @@ object TemperaturePhotoCheck {
                         }.filter { (t, _) -> t.third in 0.36f..0.52f }.sortedWith(compareBy({ (it.first.third * 50).toInt() }, { it.first.second }))
                             .forEach { (t, r) -> report.append("  [단어] '%s' x=%.3f y=%.3f h=%.3f\n".format(t.first, t.second, t.third, r.height().toFloat() / image.height)) }
                     }
+                    if (!color) {
+                        // Heater headers and numbers as read on the original, to see what a missed cell was read as.
+                        val text = LcdOcrPipeline.recognize(latin, image)
+                        text.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { e ->
+                            e.boundingBox?.let { r -> e.text to r }
+                        }.filter { (t, _) -> t.trim().matches(Regex("[0-9OoBSIl|]{2,4}|N[HN]|[HN][1-4Il|]")) }
+                            .sortedWith(compareBy({ (it.second.exactCenterY() / image.height * 50).toInt() }, { it.second.exactCenterX() }))
+                            .forEach { (t, r) -> report.append("  [단어] '%s' x=%.3f y=%.3f h=%.3f\n".format(t,
+                                r.exactCenterX() / image.width, r.exactCenterY() / image.height, r.height().toFloat() / image.height)) }
+                    }
                     val expected = entry.getJSONObject("values")
                     for (key in expected.keys()) {
                         if (read[key] != expected.getString(key)) failures += "$name $key expected=${expected.getString(key)} actual=${read[key]}"
