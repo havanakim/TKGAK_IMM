@@ -1,5 +1,7 @@
 package com.bsd.akProd
 
+import kotlin.math.abs
+
 /**
  * A table cell holding a lone 0, which ML Kit does not report as text at all (설정온도 "0" of an unused heater on the
  * colored 온도 screen, drawn with a dot inside). Decided from pixels: one glyph near the middle of the cell, taller than
@@ -8,6 +10,76 @@ package com.bsd.akProd
  * Cell border lines (a row or column inked almost end to end) are left out first.
  */
 object SingleZeroGlyph {
+    /**
+     * A cell showing only zeros of this font in two to four glyphs (HYUNDAI mono 설정 "000" of an unused heater, which
+     * ML Kit also reports as nothing): each glyph, cut out with a margin, must pass [isZero]. Glyphs are the runs of
+     * inked columns of a digit's height; a speck or a 1 (too narrow) is no zero, so "100" or "010" are refused.
+     */
+    fun isZeros(w: Int, h: Int, source: IntArray, textDark: Boolean, why: (String) -> Unit = {}): Boolean {
+        if (w < 24 || h < 12 || source.size != w * h) return false
+        // Dim text behind glare (11/30 PB photo) stretched first: 2nd..98th percentile to 0..255; the shape decides.
+        val order = source.sorted()
+        val lo = order[order.size / 50]; val hi = order[order.size - 1 - order.size / 50]
+        if (hi - lo < 25) { why("flat ${hi - lo}"); return false }
+        // Which way the text goes, from the cell itself: the ink lies farther from the background (the median) than
+        // the background's own shading. Yellow digits on the gray glare of the 11/30 photo average over 128.
+        val median = order[order.size / 2]
+        // When the cell does not tell, both ways are tried.
+        val clear = abs((hi - median) - (median - lo)) > (hi - lo) / 10
+        return (if (clear) listOf(median - lo > hi - median) else listOf(textDark, !textDark)).any { darkText ->
+            zerosOf(w, h, source, lo, hi, darkText, why)
+        }
+    }
+
+    private fun zerosOf(w: Int, h: Int, source: IntArray, lo: Int, hi: Int, darkText: Boolean, why: (String) -> Unit): Boolean {
+        val gray = IntArray(w * h) { ((source[it] - lo) * 255 / (hi - lo)).coerceIn(0, 255) }
+        val values = IntArray(w * h) { gray[it].let { g -> if (darkText) g else 255 - g } }
+        val sorted = values.sorted()
+        val background = sorted[sorted.size / 2]; val strongest = sorted[sorted.size / 50]
+        if (background - strongest < 60) { why("contrast ${background - strongest}"); return false }
+        // Glare shades the background across the cell: several ink levels are tried, the shape check decides.
+        return listOf(.4f, .25f, .15f).any { level -> zerosAt(w, h, gray, values, strongest + (background - strongest) * level, darkText, why) }
+    }
+
+    private fun zerosAt(w: Int, h: Int, gray: IntArray, values: IntArray, threshold: Float, darkText: Boolean, why: (String) -> Unit): Boolean {
+        val columnInk = IntArray(w) { x -> (0 until h).count { y -> values[y * w + x] < threshold } }
+        // Columns inked over almost the whole height are cell borders, not glyphs.
+        val inked = BooleanArray(w) { x -> columnInk[x] > 0 && columnInk[x] < h * .85f }
+        val runs = mutableListOf<IntRange>()
+        var start = -1; var gap = 0
+        for (x in 0 until w) {
+            if (inked[x]) { if (start < 0) start = x; gap = 0 }
+            else if (start >= 0 && ++gap > 1) { runs += start..(x - gap); start = -1; gap = 0 }
+        }
+        if (start >= 0) runs += start..(w - 1 - gap)
+        val tallest = runs.maxOfOrNull { r -> r.maxOf { columnInk[it] } } ?: 0
+        // Glyphs: runs whose ink reaches a third of the tallest (a stray dot or line end is left out).
+        // Glyphs touching through glare (12/10 photo: one run of two 0s) are split evenly: a glyph of this font is
+        // about .8 of its height wide.
+        val glyphs = runs.filter { r -> r.maxOf { columnInk[it] } >= tallest * .33f && r.last - r.first >= 2 }.flatMap { r ->
+            val width = r.last - r.first + 1
+            val parts = Math.round(width / (r.maxOf { columnInk[it] } * .8f)).coerceIn(1, 4)
+            if (parts == 1) listOf(r) else (0 until parts).map { i ->
+                (r.first + width * i / parts + 1)..(r.first + width * (i + 1) / parts - 2)
+            }
+        }
+        why("threshold ${threshold.toInt()} runs $runs")
+        if (glyphs.size !in 2..4) { why("glyphs ${glyphs.size} of runs $runs"); return false }
+        val widths = glyphs.map { it.last - it.first + 1 }
+        if (widths.max() > widths.min() * 1.6f) { why("widths $widths"); return false }
+        return glyphs.all { g ->
+            val pad = ((g.last - g.first + 1) * .6f).toInt().coerceAtLeast(4)
+            val a = (g.first - pad).coerceAtLeast(0); val b = (g.last + pad).coerceAtMost(w - 1)
+            // Neighbouring glyphs inside the margin are blanked to background.
+            val cw = b - a + 1
+            val cut = IntArray(cw * h) { i ->
+                val x = a + i % cw; val y = i / cw
+                if (x in g) gray[y * w + x] else if (inked[x] && glyphs.any { o -> o !== g && x in o }) (if (darkText) 255 else 0) else gray[y * w + x]
+            }
+            isZero(cw, h, cut, darkText) { why("glyph $g: $it") }
+        }
+    }
+
     /** [gray] is w*h luminance 0..255; [darkText] when the glyph is darker than the cell (light 설정 cells). */
     fun isZero(w: Int, h: Int, gray: IntArray, darkText: Boolean, why: (String) -> Unit = {}): Boolean {
         if (w < 12 || h < 12 || gray.size != w * h) return false

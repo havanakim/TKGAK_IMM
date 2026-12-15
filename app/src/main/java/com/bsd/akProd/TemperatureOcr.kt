@@ -39,7 +39,7 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
             val all = words(text)
             // Colored screen: 현재온도 (above the headers) and the heaters' 설정온도 (first row below, SP_ keys).
             val found = if (color) ColorTemperatureReader.readWords(all) + ColorTemperatureReader.readSetWords(all)
-            else TemperatureReader.readWords(all) + listOfNotNull(oilHeader?.let { h ->
+            else TemperatureReader.readWords(all) + TemperatureReader.readSetWords(all) + listOfNotNull(oilHeader?.let { h ->
                 TemperatureReader.readOil(h, all)?.let { TemperatureReader.OIL to it } })
             val read = found.mapNotNull { (key, w) ->
                 val raw = if (color) ColorTemperatureReader.digits(w.text) else OcrNumericGlyphs.canonical(w.text)
@@ -96,6 +96,9 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         return result.also { log.append("[온도 결과] $it\n") }
     }
 
+    /** Photo checks only: the enlarged cell image the zero shape check is run on, by cell key. */
+    var onZeroCheck: ((String, Bitmap) -> Unit)? = null
+
     /**
      * A mono cell reading through the source-pixel zero check of the full-photo passes: this font's slashed 0 is read
      * as 8 (190 as 198). A "fix" adding 8/9s is refused.
@@ -145,12 +148,16 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
                 repeated.chunked((repeated.length / 3).coerceAtLeast(1)).takeIf { repeated.length % 3 == 0 && it.size == 3 && it.distinct().size == 1 }
                     ?.first() ?: run {
                     // Still nothing: a lone 0 is recognised from its shape ([SingleZeroGlyph]).
+                    onZeroCheck?.invoke(box.text + if (contrast) "-대비" else "", scaled)
                     val pixels = IntArray(scaled.width * scaled.height).also { scaled.getPixels(it, 0, scaled.width, 0, 0, scaled.width, scaled.height) }
                     val gray = IntArray(pixels.size) { (android.graphics.Color.red(pixels[it]) * 299 +
                         android.graphics.Color.green(pixels[it]) * 587 + android.graphics.Color.blue(pixels[it]) * 114) / 1000 }
                     val darkText = gray.average() > 128
-                    val zero = SingleZeroGlyph.isZero(scaled.width, scaled.height, gray, darkText)
-                    log.append("[온도 칸 0 모양] ${box.text} $zero\n")
+                    val why = StringBuilder()
+                    // A lone 0 (colored 설정), or zeros only (mono 설정 "000", slashed).
+                    val zero = SingleZeroGlyph.isZero(scaled.width, scaled.height, gray, darkText) ||
+                        SingleZeroGlyph.isZeros(scaled.width, scaled.height, gray, darkText) { why.append(it).append("; ") }
+                    log.append("[온도 칸 0 모양] ${box.text} $zero $why\n")
                     if (zero) "0" else ""
                 }
             }

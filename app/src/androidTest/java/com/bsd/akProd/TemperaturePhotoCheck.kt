@@ -43,6 +43,8 @@ object TemperaturePhotoCheck {
                     val image = if (rotation == 0) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height,
                         Matrix().apply { postRotate(rotation.toFloat()) }, true)
                     val ocr = TemperatureOcr(image, color)
+                    ocr.onZeroCheck = { key, cell -> File(target.filesDir, "temperature-zero-${name.substringBefore('.')}-$key.png")
+                        .outputStream().use { cell.compress(Bitmap.CompressFormat.PNG, 100, it) } }
                     val read = ocr.read(latin, korean = if (color) null else korean)
                     report.append("== $name (${if (color) "컬러" else "모노"})\n").append(ocr.log)
                     if (color) {
@@ -66,6 +68,15 @@ object TemperaturePhotoCheck {
                     if (!color) {
                         // Heater headers and numbers as read on the original, to see what a missed cell was read as.
                         val text = LcdOcrPipeline.recognize(latin, image)
+                        val all = text.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { e ->
+                            e.boundingBox?.let { r -> Cp14TableReader.Word(e.text, r.left.toFloat() / image.width, r.top.toFloat() / image.height,
+                                r.right.toFloat() / image.width, r.bottom.toFloat() / image.height) }
+                        }
+                        TemperatureReader.cellBoxes(all).forEach { (key, b) ->
+                            val l = (b.left * image.width).toInt(); val t = (b.top * image.height).toInt()
+                            val crop = Bitmap.createBitmap(image, l, t, (b.right * image.width).toInt() - l, (b.bottom * image.height).toInt() - t)
+                            File(target.filesDir, "temperature-cell-${name.substringBefore('.')}-$key.png").outputStream().use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        }
                         text.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { e ->
                             e.boundingBox?.let { r -> e.text to r }
                         }.filter { (t, _) -> t.trim().matches(Regex("[0-9OoBSIl|]{2,4}|N[HN]|[HN][1-4Il|]")) }

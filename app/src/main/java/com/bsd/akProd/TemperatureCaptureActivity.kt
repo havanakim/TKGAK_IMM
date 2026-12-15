@@ -75,7 +75,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         panel.addView(TextView(this).apply {
             text = listOfNotNull(machine.takeIf(String::isNotBlank)?.let { "${it}호기" },
                 if (color) "컬러 HMI 온도 화면: 현재온도 줄(Nozzle·H4~H1·Oil 위)을 읽습니다. Oil → 유온온도"
-                else "현대 온도 설정 화면: 히터 현재 온도와 작동유 현재 온도를 읽습니다. 작동유 → 유온온도").joinToString(" · ")
+                else "현대 온도 설정 화면: 히터 현재·설정 온도와 작동유 현재 온도를 읽습니다. 작동유 → 유온온도").joinToString(" · ")
             textSize = 14f
             setPadding(0, dp(4), 0, dp(8))
         })
@@ -131,7 +131,7 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         panel.addView(TextView(this).apply { text = "현재 온도 → 일지 실측값"; textSize = 13f; setPadding(0, dp(12), 0, 0) },
             panel.indexOfChild(grid))
         for ((key, title) in labels) field(grid, key, title)
-        if (color) {
+        run {
             panel.addView(TextView(this).apply { text = "설정온도 → 일지 s.p 행"; textSize = 13f; setPadding(0, dp(8), 0, 0) })
             val setGrid = LinearLayout(this).apply { panel.addView(this, LinearLayout.LayoutParams(-1, -2)) }
             for (key in TemperatureReader.keys) field(setGrid, ColorTemperatureReader.SET_POINT + key, labels.getValue(key))

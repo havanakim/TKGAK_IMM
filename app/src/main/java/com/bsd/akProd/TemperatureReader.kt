@@ -74,9 +74,46 @@ object TemperatureReader {
         val pitch = headers.values.sortedBy { it.x }.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
         val offset = read.map { (key, w) -> w.y - headers.getValue(key).y }.sorted()[read.size / 2]
         val half = read.values.map { it.height }.average().toFloat() * .9f
-        return headers.filterKeys { it !in read }.mapValues { (key, h) ->
-            Cp14TableReader.Word(key, h.x - pitch * .42f, h.y + offset - half, h.x + pitch * .42f, h.y + offset + half)
+        fun box(key: String, h: Cp14TableReader.Word, at: Float) =
+            Cp14TableReader.Word(key, h.x - pitch * .42f, h.y + at - half, h.x + pitch * .42f, h.y + at + half)
+        val set = readSetWords(words)
+        // 설정 온도 at the distance it was read, else half the header→현재 distance below 현재 (11/30 photo: .44, .50, .53).
+        val setOffset = set.map { (key, w) -> w.y - headers.getValue(key.removePrefix(SET_POINT)).y }.sorted()
+            .let { if (it.isEmpty()) offset * 1.5f else it[it.size / 2] }
+        return headers.filterKeys { it !in read }.mapValues { (key, h) -> box(key, h, offset) } +
+            headers.filterKeys { SET_POINT + it !in set }.map { (key, h) -> SET_POINT + key to box(SET_POINT + key, h, setOffset) }
+    }
+
+    /** Journal key prefix of a heater's 설정 온도 (the s.p row), as on the colored screen. */
+    const val SET_POINT = ColorTemperatureReader.SET_POINT
+
+    /** 설정 온도 per heater, e.g. {SP_NH=190, SP_H4=0, …}: the row just below the 현재 온도 row. */
+    fun readSet(words: List<Cp14TableReader.Word>): Map<String, String> =
+        readSetWords(words).mapNotNull { (key, w) -> Cp14TableReader.number(OcrNumericGlyphs.canonical(w.text))?.let { key to it } }.toMap()
+
+    /**
+     * The 설정 온도 word of each heater (keys SP_NH …): the row nearest below the 현재 온도 row that at least two
+     * columns read. A missed cell stays empty (to be read again in its place); the 상한 경보 row under it never stands in.
+     */
+    fun readSetWords(words: List<Cp14TableReader.Word>): Map<String, Cp14TableReader.Word> {
+        val headers = headers(words)
+        val current = readWords(words)
+        if (headers.isEmpty() || current.size < 2) return emptyMap()
+        val pitch = headers.values.sortedBy { it.x }.zipWithNext { a, b -> b.x - a.x }.average().toFloat()
+        val offset = current.map { (key, w) -> w.y - headers.getValue(key).y }.sorted()[current.size / 2]
+        val rowHeight = current.values.map { it.height }.average().toFloat()
+        val candidates = headers.flatMap { (key, h) ->
+            words.filter { it.text.trim().matches(Regex("[0-9OoBSIl|]{2,4}")) &&
+                Cp14TableReader.number(OcrNumericGlyphs.canonical(it.text)) != null && abs(it.x - h.x) < pitch * .45f }
+                .map { Triple(key, it, it.y - h.y - offset) }
+                .filter { it.third > rowHeight * 1.2f && it.third < rowHeight * 6f }
         }
+        val tolerance = rowHeight * .8f
+        fun near(d: Float) = candidates.filter { abs(it.third - d) < tolerance }
+        val first = candidates.map { it.third }.sorted().firstOrNull { d -> near(d).map { it.first }.distinct().size >= 2 }
+            ?: return emptyMap()
+        val center = near(first).map { it.third }.sorted().let { it[it.size / 2] }
+        return near(center).groupBy { it.first }.map { (key, c) -> SET_POINT + key to c.minBy { abs(it.third - center) }.second }.toMap()
     }
 
     /** 현재 온도 per heater found, e.g. {NH=194, H4=159, …}; empty when the headers or a single value row are not found. */
