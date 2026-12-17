@@ -1409,6 +1409,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         val saveButton = action("업로드(Upload)") {}.apply {
             // Green with white bold text, so the button that sends the journal stands out.
+            isAllCaps = false
             backgroundTintList = ColorStateList.valueOf(0xFF2E7D32.toInt())
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
