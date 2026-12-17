@@ -111,6 +111,8 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
         /** Input backgrounds on the 등록 screen: values from the HMI capture, values typed by keyboard. */
         const val HMIFILL = 0xFFFFD49A.toInt()
         const val TYPEDFILL = 0xFFCDEBCF.toInt()
+        /** Navy font of the values on those backgrounds. */
+        const val MARKEDINK = 0xFF000080.toInt()
         const val HEADER = 0xFFE3EBF3.toInt()
         const val PREVIOUS = 0xFFF1F4F7.toInt()
         const val BLANK = 0xFFFCE2D2.toInt()
