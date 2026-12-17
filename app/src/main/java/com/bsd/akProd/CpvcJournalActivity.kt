@@ -1388,6 +1388,11 @@ class CpvcJournalActivity : AppCompatActivity() {
             textSize = 14f
             setPadding(0, 0, dp(12), 0)
         }
+        // Messages (호기를 먼저 선택하세요 …) sit on this line too, before the 이전값 notice, instead of a line of their own.
+        (status.parent as? ViewGroup)?.removeView(status)
+        infoLine.addView(status, LinearLayout.LayoutParams(-2, -2))
+        status.textSize = 14f
+        status.setPadding(0, 0, dp(12), 0)
         val previousStatus = label("", infoLine).apply { textSize = 14f }
         fun action(title: String, click: () -> Unit) = Button(this).apply {
             text = title
