@@ -49,7 +49,8 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
             parent.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         for ((title, fill) in listOf(
-            "노란색 · DB 조회 / 직접 입력" to LOOKUP, "회색 · 자동계산" to CALCULATED
+            "노란색 · DB 조회 / 직접 입력" to LOOKUP, "회색 · 자동계산" to CALCULATED,
+            "주황색 · HMI 추출값" to HMIFILL, "초록색 · 키보드 입력" to TYPEDFILL
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
@@ -58,7 +59,7 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
             setBackgroundColor(fill)
         }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         for ((title, color) in listOf(
-            "빨간 글씨 · 필수" to REQUIREDINK, "주황 글씨 · HMI 추출값" to HMIINK, "초록 글씨 · 키보드 입력" to TYPEDINK
+            "빨간 글씨 · 필수" to REQUIREDINK
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
@@ -103,10 +104,13 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
 
     companion object {
         const val INK = 0xFF142638.toInt()
-        /** Font colors on the 등록 screen: required item names, values from the HMI capture, values typed by keyboard. */
+        /** Font color of required item names on the 등록 screen. */
         const val REQUIREDINK = 0xFFD32F2F.toInt()
+        /** HMI 촬영 button tint. */
         const val HMIINK = 0xFFE65100.toInt()
-        const val TYPEDINK = 0xFF2E7D32.toInt()
+        /** Input backgrounds on the 등록 screen: values from the HMI capture, values typed by keyboard. */
+        const val HMIFILL = 0xFFFFD49A.toInt()
+        const val TYPEDFILL = 0xFFCDEBCF.toInt()
         const val HEADER = 0xFFE3EBF3.toInt()
         const val PREVIOUS = 0xFFF1F4F7.toInt()
         const val BLANK = 0xFFFCE2D2.toInt()

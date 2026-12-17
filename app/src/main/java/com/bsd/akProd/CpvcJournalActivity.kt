@@ -1293,14 +1293,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             setOnClickListener { if (!busy) click() }
             toolbar.addView(this)
         }
-        action("임시저장") {
-            if (saveDraft(true)) {
-                val time = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-                status.text = "$time 임시저장했습니다. 저장 전까지 이 기기에 보관되며, 조회 화면의 임시저장에서 다시 열 수 있습니다."
-                scroll.smoothScrollTo(0, 0)
-            }
-        }
-        action("취소") {
+        action("저장 취소") {
             AlertDialog.Builder(this).setMessage("작성 중인 변경을 취소하시겠습니까?\n임시저장한 내용도 삭제됩니다.")
                 .setNegativeButton("계속 작성", null).setPositiveButton("취소") { _, _ ->
                     saveDraft = { false }
@@ -1308,7 +1301,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     if (id == null) list() else detail(store.byId(id) ?: InjectionJournalStore.Entry(id, source, original))
                 }.show()
         }
-        val saveButton = action("저장") {}
+        val saveButton = action("업로드(Upload)") {}
         val legend =
             LinearLayout(this).apply { panel.addView(this, LinearLayout.LayoutParams(-1, -2)) }
         val detailTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1331,8 +1324,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         val cpvc = manual || original.optString("machine") in MachineNoPicker.numbers
         var catalogItemSelected = original.optBoolean("catalogItemSelected")
         lateinit var machineSelector: Spinner
-        // Font colors: values taken from the HMI capture are orange until changed; values typed by keyboard are
-        // green and stay so after saving ("typedFields"); values filled by a lookup (품목 선택) keep the normal ink.
+        // Input backgrounds: values taken from the HMI capture are orange until changed; values typed by keyboard
+        // are green and stay so after saving ("typedFields"); values filled by a lookup (품목 선택) keep the cell's fill.
         val hmiKeys =
             listOf("injectionFields", "meteringFields", "temperatureFields").flatMap { name ->
                 original.optJSONArray(name)
@@ -1367,14 +1360,15 @@ class CpvcJournalActivity : AppCompatActivity() {
             setSingleLine(type and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0)
             fun mark() {
                 error = null
-                background = sheet.box(if (text.isBlank()) JournalEntrySheet.BLANK else filled)
-                setTextColor(
-                    when (key) {
-                        in typedKeys -> JournalEntrySheet.TYPEDINK
-                        in hmiKeys -> JournalEntrySheet.HMIINK
-                        else -> JournalEntrySheet.INK
+                background = sheet.box(
+                    when {
+                        text.isBlank() -> JournalEntrySheet.BLANK
+                        key in typedKeys -> JournalEntrySheet.TYPEDFILL
+                        key in hmiKeys -> JournalEntrySheet.HMIFILL
+                        else -> filled
                     }
                 )
+                setTextColor(JournalEntrySheet.INK)
             }
             setText(initial)
             mark()
