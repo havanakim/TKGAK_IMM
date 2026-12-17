@@ -1369,7 +1369,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 error = null
                 background = sheet.box(
                     when {
-                        text.isBlank() -> JournalEntrySheet.BLANK
+                        text.isBlank() -> Color.WHITE
                         key in typedKeys -> JournalEntrySheet.TYPEDFILL
                         key in hmiKeys -> JournalEntrySheet.HMIFILL
                         else -> filled
@@ -1426,7 +1426,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 title,
                 display,
                 type,
-                if (key == "time") JournalEntrySheet.MANUAL else Color.WHITE
+                Color.WHITE
             )
             edits[key] = view
             if (key in listOf("date", "item", "spec")) lookupInputs += view
@@ -1463,13 +1463,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val spinner = cell.getChildAt(cell.childCount - 1) as Spinner
             spinner.minimumHeight = dp(32)
             fun mark() {
-                spinner.background = sheet.box(
-                    when {
-                        choices[spinner.selectedItemPosition.coerceAtLeast(0)].isBlank() -> JournalEntrySheet.BLANK
-                        key == "machine" -> JournalEntrySheet.MANUAL
-                        else -> Color.WHITE
-                    }
-                )
+                spinner.background = sheet.box(Color.WHITE)
             }
             mark()
             controls[key] = spinner
@@ -1546,7 +1540,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             minWidth = 0
             minimumWidth = 0
             setPadding(0, 0, 0, 0)
-            background = sheet.box(JournalEntrySheet.BLANK)
+            background = sheet.box(Color.WHITE)
             setTextColor(JournalEntrySheet.INK)
             contentDescription = "원료명 선택"
             setTypeface(typeface, Typeface.BOLD)
@@ -1566,7 +1560,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         titles["MATERIAL"] = "원료명"
         markers["MATERIAL"] = {
             materialButton.background =
-                sheet.box(if (material.isBlank()) JournalEntrySheet.BLANK else Color.WHITE)
+                sheet.box(Color.WHITE)
         }
         if (id == null && !manual) {
             machineSelector.isEnabled = false
@@ -1823,7 +1817,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         edits.values.forEach { it.doAfterTextChanged { calculate() } }
         calculate()
 
-        // Keyboard "다음" jumps over filled cells to the next blank (pink) input, wrapping to the top.
+        // Keyboard "다음" jumps over filled cells to the next blank input, wrapping to the top.
         val blankChain =
             edits.values.filter { it.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0 }
         for ((index, view) in blankChain.withIndex()) {
