@@ -1585,12 +1585,14 @@ class CpvcJournalActivity : AppCompatActivity() {
         val dateCell = sheet.cell(first, 3)
         val dateControls =
             LinearLayout(this).apply { dateCell.addView(this, LinearLayout.LayoutParams(-1, -2)) }
+        // 작성일 takes about two thirds of its cell, the 달력 button the rest.
         val dateInput = LinearLayout(this).apply {
             dateControls.addView(
-                this, LinearLayout.LayoutParams(0, -2, 1f)
+                this, LinearLayout.LayoutParams(0, -2, 0.65f)
             )
         }
         input(dateInput, "date", "작성일 (YYYY/MM/DD)", caption = false)
+        edits.getValue("date").textSize = 14f
         dateControls.addView(Button(this).apply {
             text = "달력"
             textSize = 11f
@@ -1601,10 +1603,11 @@ class CpvcJournalActivity : AppCompatActivity() {
             setPadding(dp(4), 0, dp(4), 0)
             isEnabled = id != null || manual
             setOnClickListener { pickWorkDate(edits.getValue("date")) }
-        })
+        }, LinearLayout.LayoutParams(0, -2, 0.35f))
         sheet.text(first, "작성시간 (24h)", 2).required()
         val timeCell = sheet.cell(first, 2)
         input(timeCell, "time", "작성시간 (24h)", caption = false)
+        edits.getValue("time").textSize = 14f
         sheet.text(first, "등록분류", 2).required()
         pick(sheet.cell(first, 2), "registrationType", "등록분류", listOf("양산품", "초도품", "4M"))
 
@@ -1717,6 +1720,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             } else compactButton("품목 선택", itemLine) { openItems() }.apply {
                 (layoutParams as LinearLayout.LayoutParams).apply {
                     marginEnd = 0; marginStart = dp(4)
+                    // 20% wider than the button would be by its text and padding.
+                    width = ((paint.measureText(text.toString()) + paddingLeft + paddingRight) * 1.2f).toInt()
                 }
             }
         }
