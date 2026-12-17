@@ -1408,12 +1408,9 @@ class CpvcJournalActivity : AppCompatActivity() {
                 }.show()
         }
         val saveButton = action("업로드(Upload)") {}
-        val legend =
-            LinearLayout(this).apply { panel.addView(this, LinearLayout.LayoutParams(-1, -2)) }
         val detailTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(detailTable, LinearLayout.LayoutParams(-1, -2))
         val sheet = JournalEntrySheet(this, detailTable)
-        sheet.legend(legend)
         val fields = linkedMapOf<String, () -> String>()
         val edits = linkedMapOf<String, EditText>()
         val lookupInputs = mutableListOf<EditText>()
