@@ -1407,7 +1407,12 @@ class CpvcJournalActivity : AppCompatActivity() {
                     if (id == null) list() else detail(store.byId(id) ?: InjectionJournalStore.Entry(id, source, original))
                 }.show()
         }
-        val saveButton = action("업로드(Upload)") {}
+        val saveButton = action("업로드(Upload)") {}.apply {
+            // Green with white bold text, so the button that sends the journal stands out.
+            backgroundTintList = ColorStateList.valueOf(0xFF2E7D32.toInt())
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        }
         val detailTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(detailTable, LinearLayout.LayoutParams(-1, -2))
         val sheet = JournalEntrySheet(this, detailTable)
