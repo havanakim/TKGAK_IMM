@@ -1373,7 +1373,9 @@ class CpvcJournalActivity : AppCompatActivity() {
                         else -> filled
                     }
                 )
-                setTextColor(JournalEntrySheet.INK)
+                setTextColor(
+                    if (key in typedKeys || key in hmiKeys) JournalEntrySheet.MARKEDINK else JournalEntrySheet.INK
+                )
             }
             setText(initial)
             mark()
