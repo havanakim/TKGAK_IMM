@@ -148,7 +148,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             check(problem == null) { problem.orEmpty() }
             InjectionJournalStore.Entry(0, source, pairedDraft(pair))
         }) { entry ->
-            editor(entry.form, entry.id.takeIf { it > 0 }, entry.source)
+            editor(entry.form, entry.id.takeIf { it > 0 }, entry.source, draftNow = entry.id <= 0)
         }
     }
 
@@ -265,7 +265,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (JournalDraftStore.key(id, previousSource) != JournalDraftStore.key(id, source)) {
                 drafts.delete(owner, id, previousSource)
             }
-            editor(mergeCapture(form, capture), id, source, draftChecked = true)
+            editor(mergeCapture(form, capture), id, source, draftChecked = true, draftNow = true)
             status.text = "HMI 추출자료 ${requestId}번 값을 반영했습니다."
         }
     }
@@ -311,7 +311,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 ?.let { CaptureOriginals.discard(filesDir, it) }
             form.put(temperatureImageKey, photoId)
         }
-        editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true)
+        editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true, draftNow = true)
         val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
         fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let {
             names[it] ?: it
@@ -1247,7 +1247,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         original: JSONObject,
         id: Long? = null,
         source: String? = null,
-        draftChecked: Boolean = false
+        draftChecked: Boolean = false,
+        // HMI 추출값 just brought in: kept as 임시저장 at once, before anything is typed.
+        draftNow: Boolean = false
     ) {
         // A manual (blank) new journal has no capture source, so 호기·작성일·품목 stay editable.
         val manual = id == null && original.optBoolean(MANUAL)
@@ -1269,7 +1271,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     )
                 }.setNegativeButton("새로 작성") { _, _ ->
                     drafts.delete(owner, id, source)
-                    editor(original, id, source, draftChecked = true)
+                    editor(original, id, source, draftChecked = true, draftNow = draftNow)
                 }.show()
             return
         }
@@ -1910,7 +1912,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         saveScreen = { saveForm(it, currentForm(), id, source) }
         // 임시저장: written every few seconds while something changed, when the app is left and on each save
-        // attempt, so a crash or a save lost on a Wi-Fi dead spot keeps the form. Opening alone writes nothing.
+        // attempt, so a crash or a save lost on a Wi-Fi dead spot keeps the form. Opening alone writes nothing, except
+        // when HMI 추출값 were just brought in (draftNow).
         // The 이전값 snapshot arrives a moment after the form opens; it alone does not count as a change.
         fun draftKey() = currentForm().apply { remove(PREVIOUS_VALUES) }.toString()
         var lastDraft = draftKey()
@@ -1922,6 +1925,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 true
             } else false
         }
+        if (draftNow) runCatching { saveDraft(true) }
         draftJob = lifecycleScope.launch {
             while (true) {
                 delay(5_000)
