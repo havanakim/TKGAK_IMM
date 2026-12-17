@@ -2346,7 +2346,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             SUCK_BACK_POSITION to "흘림방지 위치 (mm)"
         )
         private val extraBottomColumns = linkedMapOf(
-            "OIL_TEMP" to "유온온도 (℃)", "MATERIAL" to "원료명", "ROOM_TEMP" to "온도 (℃)"
+            "OIL_TEMP" to "유온온도 (℃)", "MATERIAL" to "원료명", "ROOM_TEMP" to "온도 (℃)",
+            "HOT_WATER_CHAMBER_TEMP" to "온수챔버온도 (℃)"
         )
         private val weightRows = listOf(
             ("shot" to "총중량 (g)") to ("insertShot" to "총인서트 (g)"),
