@@ -266,7 +266,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 drafts.delete(owner, id, previousSource)
             }
             editor(mergeCapture(form, capture), id, source, draftChecked = true, draftNow = true)
-            status.text = "HMI 추출자료 ${requestId}번 값을 반영했습니다."
+            status.text = "HMI 추출자료 ${requestId}번 값을 반영하고 임시저장했습니다."
         }
     }
 
@@ -317,7 +317,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             names[it] ?: it
         } + if (key.startsWith(ColorTemperatureReader.SET_POINT)) " 설정온도" else ""
         status.text =
-            "$screen 온도를 반영했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
+            "$screen 온도를 반영하고 임시저장했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
     }
 
     private fun mergeCapture(form: JSONObject, capture: JSONObject): JSONObject {
