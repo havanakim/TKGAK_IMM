@@ -310,7 +310,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
         fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let {
             names[it] ?: it
-        } + if (key.startsWith(ColorTemperatureReader.SET_POINT)) " s.p" else ""
+        } + if (key.startsWith(ColorTemperatureReader.SET_POINT)) " 설정온도" else ""
         status.text =
             "$screen 온도를 반영했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
     }
@@ -848,7 +848,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             // s.p row (사출부 온도 설정온도) above 이전값, as on the paper form.
             val setpoints = form.optJSONObject(SET_POINTS) ?: JSONObject()
             val sp = if (columns.keys.any { it in setPointColumns }) sheet.row()
-                .also { sheet.text(it, "s.p") } else null
+                .also { sheet.text(it, "설정온도") } else null
             val prior = sheet.row()
             sheet.text(prior, "이전값")
             val actual = sheet.row()
@@ -1684,7 +1684,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             val headings = sheetHeader(sheet, title, columns, bands)
             // s.p row (사출부 온도 설정온도) above 이전값, as on the paper form; filled by 온도(c) or typed.
             val sp = if (columns.keys.any { it in setPointColumns }) sheet.row()
-                .also { sheet.text(it, "s.p") } else null
+                .also { sheet.text(it, "설정온도") } else null
             val previous = sheet.row()
             sheet.text(previous, "이전값")
             val actual = sheet.row()
@@ -1696,7 +1696,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                         setPointInputs[key] = sheetEdit(
                             sheet.cell(sp),
                             spKey,
-                            "$name s.p",
+                            "$name 설정온도",
                             original.optJSONObject(SET_POINTS)?.optString(key).orEmpty(),
                             number
                         )
