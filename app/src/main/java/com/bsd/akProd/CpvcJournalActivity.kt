@@ -1225,29 +1225,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         // The blank form opens behind; 임시저장 journals of this 사번 are offered over it first.
         blank()
         if (saved.isEmpty()) return
-        fun load(draft: JournalDraftStore.Draft) =
-            editor(draft.form, draft.id, draft.source, draftChecked = true)
         lateinit var ask: () -> Unit
         // The blank form shares its 임시저장 slot with a hand-written draft, so starting over drops that one.
         fun fresh() {
-            if (saved.none { it.key == JournalDraftStore.key(null, null) }) return
+            if (drafts.find(owner, null, null) == null) return
             AlertDialog.Builder(this).setCancelable(false)
                 .setMessage("직접 작성 중이던 임시저장 내용은 삭제됩니다. 새로 작성하시겠습니까?")
                 .setNegativeButton("돌아가기") { _, _ -> ask() }
                 .setPositiveButton("새로 작성") { _, _ -> drafts.delete(owner, null, null) }.show()
         }
-        ask = {
-            val builder = AlertDialog.Builder(this).setCancelable(false)
-            if (saved.size == 1) {
-                builder.setTitle("임시저장된 공정일지")
-                    .setMessage("${draftName(saved.first())}\n\n임시저장된 내용을 불러오시겠습니까?")
-                    .setPositiveButton("불러오기") { _, _ -> load(saved.first()) }
-            } else {
-                builder.setTitle("임시저장 ${saved.size}건 · 불러올 일지를 선택하세요")
-                    .setItems(saved.map(::draftName).toTypedArray()) { _, index -> load(saved[index]) }
-            }
-            builder.setNegativeButton("새로 작성") { _, _ -> fresh() }.show()
-        }
+        ask = { draftPicker(cancelable = false, closeTitle = "새로 작성", onClose = ::fresh) }
         ask()
     }
 
@@ -1267,16 +1254,79 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     /** Lists this 사번's 임시저장 journals; choosing one reopens it as it was left. */
     private fun openDraft() {
-        val saved = drafts.list(owner)
-        if (saved.isEmpty()) {
+        if (drafts.list(owner).isEmpty()) {
             list("임시저장된 공정일지가 없습니다.")
             return
         }
-        val names = saved.map(::draftName)
-        AlertDialog.Builder(this).setTitle("임시저장 공정일지").setItems(names.toTypedArray()) { _, index ->
-                val draft = saved[index]
-                editor(draft.form, draft.id, draft.source, draftChecked = true)
-            }.setNegativeButton("닫기", null).show()
+        draftPicker(cancelable = true, closeTitle = "닫기") { list() }
+    }
+
+    /**
+     * This 사번's 임시저장 journals (only the 사번's own are kept here), newest first: touching one reopens it,
+     * its 삭제 button drops it after a confirmation. [onClose] runs on [closeTitle] or once the last one is deleted.
+     */
+    private fun draftPicker(cancelable: Boolean, closeTitle: String, onClose: () -> Unit) {
+        val saved = drafts.list(owner).toMutableList()
+        if (saved.isEmpty()) {
+            onClose()
+            return
+        }
+        lateinit var dialog: AlertDialog
+        val rows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+        }
+        fun title() = if (saved.size == 1) "임시저장된 공정일지 · 불러오시겠습니까?"
+        else "임시저장 ${saved.size}건 · 불러올 일지를 선택하세요"
+        for (draft in saved.toList()) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(TextView(this).apply {
+                text = draftName(draft)
+                textSize = 15f
+                setTextColor(JournalEntrySheet.INK)
+                setPadding(dp(4), dp(8), dp(8), dp(8))
+                setBackgroundResource(android.R.drawable.list_selector_background)
+                setOnClickListener {
+                    dialog.dismiss()
+                    editor(draft.form, draft.id, draft.source, draftChecked = true)
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(Button(this).apply {
+                text = "불러오기"
+                isAllCaps = false
+                setOnClickListener {
+                    dialog.dismiss()
+                    editor(draft.form, draft.id, draft.source, draftChecked = true)
+                }
+            })
+            row.addView(Button(this).apply {
+                text = "삭제"
+                isAllCaps = false
+                setTextColor(JournalEntrySheet.REQUIREDINK)
+                setOnClickListener {
+                    AlertDialog.Builder(this@CpvcJournalActivity)
+                        .setMessage("${draftName(draft)}\n\n이 임시저장 내용을 삭제하시겠습니까? 삭제하면 되돌릴 수 없습니다.")
+                        .setNegativeButton("취소", null).setPositiveButton("삭제") { _, _ ->
+                            drafts.delete(owner, draft.id, draft.source)
+                            saved.remove(draft)
+                            rows.removeView(row)
+                            if (saved.isEmpty()) {
+                                dialog.dismiss()
+                                onClose()
+                            } else dialog.setTitle(title())
+                        }.show()
+                }
+            })
+            rows.addView(row)
+        }
+        dialog = AlertDialog.Builder(this).setTitle(title()).setCancelable(cancelable)
+            .setView(ScrollView(this).apply { addView(rows) })
+            .setNegativeButton(closeTitle) { _, _ -> onClose() }.create()
+        if (cancelable) dialog.setOnCancelListener { onClose() }
+        dialog.show()
     }
 
     private fun editor(
