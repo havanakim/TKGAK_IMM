@@ -37,8 +37,12 @@ internal object CaptureOriginals {
         }
     }
 
-    fun archive(root: File, id: String, previews: List<File>) {
-        val originals = previews.map(::originalFor).filter(File::isFile)
+    /**
+     * Keeps the last photo of a capture (the final one; earlier tries are not kept or uploaded) under [id].
+     * A [hold] folder is left out of [uploadPending] until [release]: a 온도 photo waits for its journal's upload.
+     */
+    fun archive(root: File, id: String, previews: List<File>, hold: Boolean = false) {
+        val originals = previews.map(::originalFor).filter(File::isFile).takeLast(1)
         if (originals.isEmpty()) return
         val destination = directory(root, id) ?: error("원본 사진 저장 번호를 확인하세요.")
         if (destination.isDirectory) return
@@ -48,6 +52,7 @@ internal object CaptureOriginals {
             originals.forEachIndexed { index, file ->
                 file.copyTo(File(temporary, "${index + 1}.image"))
             }
+            if (hold) File(temporary, HOLD).createNewFile()
             check(temporary.renameTo(destination) || destination.isDirectory) { "원본 사진을 보관하지 못했습니다." }
         } finally {
             temporary.deleteRecursively()
@@ -56,6 +61,19 @@ internal object CaptureOriginals {
 
     /** Marks a photo folder whose files are already in the DB ([CaptureOriginalDb]). */
     private const val IN_DB = ".db"
+    /** Marks a photo folder kept back from upload ([archive] with hold). */
+    private const val HOLD = ".hold"
+
+    /** Lets a held photo folder be uploaded. */
+    fun release(root: File, id: String) {
+        directory(root, id)?.let { File(it, HOLD).delete() }
+    }
+
+    /** Removes a held photo folder that was replaced before upload; an uploaded or released one stays. */
+    fun discard(root: File, id: String) {
+        val folder = directory(root, id) ?: return
+        if (File(folder, HOLD).exists()) folder.deleteRecursively()
+    }
     private val uploader = Executors.newSingleThreadExecutor { Thread(it, "original-photo-upload").apply { isDaemon = true } }
     private val queued = AtomicBoolean(false)
     /** Ids known to have photos in the DB, so screens do not ask again. */
@@ -70,7 +88,7 @@ internal object CaptureOriginals {
         uploader.execute {
             queued.set(false)
             val folders = File(root, "hmi-originals").listFiles()
-                ?.filter { it.isDirectory && CaptureOriginalDb.uuid(it.name) != null && !File(it, IN_DB).exists() }
+                ?.filter { it.isDirectory && CaptureOriginalDb.uuid(it.name) != null && !File(it, IN_DB).exists() && !File(it, HOLD).exists() }
                 .orEmpty()
             for (folder in folders) {
                 val files = imagesIn(folder)

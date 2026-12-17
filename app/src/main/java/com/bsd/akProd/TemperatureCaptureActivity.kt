@@ -251,13 +251,13 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             status.text = "반영할 온도가 없습니다. 사진을 읽거나 값을 입력하세요."
             return
         }
-        // The photo goes with the journal: archived under a new id, uploaded to the photo table in the background.
+        // The photo goes with the journal: archived under a new id and held back, so only the photo the journal
+        // finally keeps is uploaded to the photo table, when the journal is uploaded.
         val photoId = photoPreview?.takeIf { CaptureOriginals.originalFor(it).isFile }?.let { preview ->
             runCatching {
                 val id = java.util.UUID.randomUUID().toString()
-                CaptureOriginals.archive(filesDir, id, listOf(preview))
+                CaptureOriginals.archive(filesDir, id, listOf(preview), hold = true)
                 CaptureOriginals.originalFor(preview).delete()
-                CaptureOriginals.uploadPending(filesDir, intent.getStringExtra("empNo").orEmpty())
                 id
             }.getOrNull()
         }

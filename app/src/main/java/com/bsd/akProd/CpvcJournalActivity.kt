@@ -304,8 +304,13 @@ class CpvcJournalActivity : AppCompatActivity() {
         val hmi = form.optJSONArray("temperatureFields")
             ?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty()
         form.put("temperatureFields", JSONArray((hmi + keys).distinct()))
-        // The 온도 photo stays with the journal; a new capture replaces the earlier one.
-        if (photoId != null) form.put(temperatureImageKey, photoId)
+        // The 온도 photo stays with the journal; a new capture replaces the earlier one, whose photo (still held
+        // back from upload) is dropped, so only the final 온도 photo is uploaded with the journal.
+        if (photoId != null) {
+            form.optString(temperatureImageKey).takeIf { it.isNotBlank() && it != photoId }
+                ?.let { CaptureOriginals.discard(filesDir, it) }
+            form.put(temperatureImageKey, photoId)
+        }
         editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true)
         val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
         fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let {
@@ -2059,6 +2064,11 @@ class CpvcJournalActivity : AppCompatActivity() {
             }) { _ ->
                 saveDraft = { false }
                 drafts.delete(owner, id, source)
+                // The journal's final 온도 photo is uploaded now; replaced ones were dropped before.
+                result.optString(temperatureImageKey).takeIf(String::isNotBlank)?.let {
+                    CaptureOriginals.release(filesDir, it)
+                    CaptureOriginals.uploadPending(filesDir, owner)
+                }
                 dateFilter = today()
                 machineFilter = ""
                 list("공정일지를 저장했습니다.")
