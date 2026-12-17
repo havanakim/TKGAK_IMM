@@ -1927,14 +1927,30 @@ class CpvcJournalActivity : AppCompatActivity() {
                 runCatching { saveDraft(false) }
             }
         }
-        // A value typed or filled into any input (사진 인식 included) is kept a moment later, without waiting
-        // for the 5-second pass; quick typing writes once, after the last keystroke.
+        // A value typed or filled into any input (사진 인식 included) or picked in a dropdown is kept a moment
+        // later, without waiting for the 5-second pass; quick typing writes once, after the last keystroke.
+        fun draftSoon() {
+            draftSoonJob?.cancel()
+            draftSoonJob = lifecycleScope.launch {
+                delay(700)
+                runCatching { saveDraft(false) }
+            }
+        }
         fun watchInputs(view: View) {
-            if (view is EditText) view.doAfterTextChanged {
-                draftSoonJob?.cancel()
-                draftSoonJob = lifecycleScope.launch {
-                    delay(700)
-                    runCatching { saveDraft(false) }
+            if (view is EditText) view.doAfterTextChanged { draftSoon() }
+            else if (view is Spinner) {
+                // Each dropdown keeps its own listener (marking, 이전값 lookup); the draft rides along.
+                val own = view.onItemSelectedListener
+                view.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
+                        own?.onItemSelected(parent, v, position, id)
+                        draftSoon()
+                    }
+
+                    override fun onNothingSelected(parent: AdapterView<*>?) {
+                        own?.onNothingSelected(parent)
+                        draftSoon()
+                    }
                 }
             } else if (view is ViewGroup) for (i in 0 until view.childCount) watchInputs(view.getChildAt(i))
         }
