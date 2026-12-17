@@ -1213,10 +1213,57 @@ class CpvcJournalActivity : AppCompatActivity() {
     }
 
     /** Blank journal typed in by hand, without an OCR capture behind it. */
-    private fun manualEntry() = editor(
-        JSONObject().put(MANUAL, true).put("date", today())
-            .put("time", SimpleDateFormat("HH:mm", Locale.US).format(Date()))
-    )
+    private fun manualEntry() {
+        val saved = drafts.list(owner)
+        val blank = {
+            editor(
+                JSONObject().put(MANUAL, true).put("date", today())
+                    .put("time", SimpleDateFormat("HH:mm", Locale.US).format(Date())),
+                draftChecked = true
+            )
+        }
+        // The blank form opens behind; 임시저장 journals of this 사번 are offered over it first.
+        blank()
+        if (saved.isEmpty()) return
+        fun load(draft: JournalDraftStore.Draft) =
+            editor(draft.form, draft.id, draft.source, draftChecked = true)
+        lateinit var ask: () -> Unit
+        // The blank form shares its 임시저장 slot with a hand-written draft, so starting over drops that one.
+        fun fresh() {
+            if (saved.none { it.key == JournalDraftStore.key(null, null) }) return
+            AlertDialog.Builder(this).setCancelable(false)
+                .setMessage("직접 작성 중이던 임시저장 내용은 삭제됩니다. 새로 작성하시겠습니까?")
+                .setNegativeButton("돌아가기") { _, _ -> ask() }
+                .setPositiveButton("새로 작성") { _, _ -> drafts.delete(owner, null, null) }.show()
+        }
+        ask = {
+            val builder = AlertDialog.Builder(this).setCancelable(false)
+            if (saved.size == 1) {
+                builder.setTitle("임시저장된 공정일지")
+                    .setMessage("${draftName(saved.first())}\n\n임시저장된 내용을 불러오시겠습니까?")
+                    .setPositiveButton("불러오기") { _, _ -> load(saved.first()) }
+            } else {
+                builder.setTitle("임시저장 ${saved.size}건 · 불러올 일지를 선택하세요")
+                    .setItems(saved.map(::draftName).toTypedArray()) { _, index -> load(saved[index]) }
+            }
+            builder.setNegativeButton("새로 작성") { _, _ -> fresh() }.show()
+        }
+        ask()
+    }
+
+    /** One line naming a 임시저장 journal (작성일 · 호기 · 근무조 · 품목) and a second with when it was kept. */
+    private fun draftName(draft: JournalDraftStore.Draft): String {
+        val form = draft.form
+        val machine = form.optString("machine").let { if (it.isBlank()) "" else "${it}호기" }
+        val title = listOf(
+            form.optString("date").replace('-', '/'),
+            machine,
+            shiftLabel(form.optString("shift")),
+            form.optString("item")
+        ).filter(String::isNotBlank).joinToString(" · ").ifBlank { "작성 중 일지" }
+        val time = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date(draft.savedAt))
+        return "$title\n${if (draft.id != null) "수정" else "신규"} · 임시저장 $time"
+    }
 
     /** Lists this 사번's 임시저장 journals; choosing one reopens it as it was left. */
     private fun openDraft() {
@@ -1225,18 +1272,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             list("임시저장된 공정일지가 없습니다.")
             return
         }
-        val time = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA)
-        val names = saved.map { draft ->
-            val form = draft.form
-            val machine = form.optString("machine").let { if (it.isBlank()) "" else "${it}호기" }
-            val title = listOf(
-                form.optString("date").replace('-', '/'),
-                machine,
-                shiftLabel(form.optString("shift")),
-                form.optString("item")
-            ).filter(String::isNotBlank).joinToString(" · ").ifBlank { "작성 중 일지" }
-            "$title\n${if (draft.id != null) "수정" else "신규"} · 임시저장 ${time.format(Date(draft.savedAt))}"
-        }
+        val names = saved.map(::draftName)
         AlertDialog.Builder(this).setTitle("임시저장 공정일지").setItems(names.toTypedArray()) { _, index ->
                 val draft = saved[index]
                 editor(draft.form, draft.id, draft.source, draftChecked = true)
