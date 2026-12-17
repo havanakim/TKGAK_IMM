@@ -1059,7 +1059,15 @@ class CpvcJournalActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), 0)
         }
-        listOf(color to R.color.tkg_green, mono to R.color.mono_gray).forEach { (menus, tint) ->
+        // From the form's HMI button a 호기 is known: C01~C06·C16 have the color HMI, the others the mono one.
+        val rows = listOf(color to R.color.tkg_green, mono to R.color.mono_gray).let { both ->
+            when {
+                machine.isBlank() -> both
+                machine in colorHmiMachines -> both.take(1)
+                else -> both.drop(1)
+            }
+        }
+        rows.forEach { (menus, tint) ->
             val row = LinearLayout(this)
             menus.forEach { (title, target, screenType) ->
                 row.addView(Button(this).apply {
@@ -2363,6 +2371,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
 
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
+        /** 사출기 with a color HMI screen; every other CP 사출기 has a mono one. */
+        private val colorHmiMachines = setOf("C01", "C02", "C03", "C04", "C05", "C06", "C16")
         private const val temperatureImageKey = "TEMPERATURE_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
         private val conditionColumns = linkedMapOf(
