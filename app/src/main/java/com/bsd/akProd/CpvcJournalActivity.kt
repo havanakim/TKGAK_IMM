@@ -59,6 +59,7 @@ class CpvcJournalActivity : AppCompatActivity() {
     /* * 임시저장 of the open editor; [force] writes even when nothing changed since the last draft. */
     private var saveDraft: (force: Boolean) -> Boolean = { false }
     private var draftJob: Job? = null
+    private var draftSoonJob: Job? = null
     private var refreshOnReturn = false
 
     // CP capture screens opened from here; a saved capture comes back as its REQUEST_ID.
@@ -1926,6 +1927,18 @@ class CpvcJournalActivity : AppCompatActivity() {
                 runCatching { saveDraft(false) }
             }
         }
+        // A value typed or filled into any input (사진 인식 included) is kept a moment later, without waiting
+        // for the 5-second pass; quick typing writes once, after the last keystroke.
+        fun watchInputs(view: View) {
+            if (view is EditText) view.doAfterTextChanged {
+                draftSoonJob?.cancel()
+                draftSoonJob = lifecycleScope.launch {
+                    delay(700)
+                    runCatching { saveDraft(false) }
+                }
+            } else if (view is ViewGroup) for (i in 0 until view.childCount) watchInputs(view.getChildAt(i))
+        }
+        watchInputs(panel)
         saveButton.setOnClickListener {
             if (busy) return@setOnClickListener
             saveDraft(false)
@@ -2058,6 +2071,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         saveScreen = {}
         saveDraft = { false }
         draftJob?.cancel()
+        draftSoonJob?.cancel()
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (16 * resources.displayMetrics.density).toInt()
