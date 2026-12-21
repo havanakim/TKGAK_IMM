@@ -11,6 +11,21 @@ internal object JournalItemCatalog {
         val code: String = ""
     )
 
+    /**
+     * 제품코드 (품번) of a journal's 품목 ("분류 / 품목" or just "품목") and 규격, from cpvc-item-specs.tsv alone
+     * (no DB), for journals written before the code was kept. Blank when the pair is not in the catalog.
+     */
+    fun codeFor(assets: AssetManager, item: String, spec: String): String {
+        val detail = item.substringAfter(" / ").trim()
+        return runCatching {
+            assets.open("cpvc-item-specs.tsv").bufferedReader(Charsets.UTF_8).useLines { rows ->
+                rows.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }
+                    .firstOrNull { it.size >= 7 && it[0].trim() == detail && it[1].trim() == spec.trim() }
+                    ?.get(6)?.trim()
+            }
+        }.getOrNull().orEmpty()
+    }
+
     fun load(assets: AssetManager): List<Item> {
         val standards = assets.open("cpvc-item-specs.tsv").bufferedReader(Charsets.UTF_8).useLines { rows ->
             rows.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }

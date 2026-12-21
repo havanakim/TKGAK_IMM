@@ -69,7 +69,11 @@ internal object JournalServer {
      * Writes [upload] on [c]: inserts it, or updates the row of the same uid when it belongs to the same 사번 and is
      * not newer. A row of another 사번 or a newer one is left as it is (the upload is done either way).
      */
-    /** 제품코드 (품번) for PRODUCT_CD (scripts/cpvc-journal-product-cd.sql); null when no 품목 was chosen from the catalog. */
+    /**
+     * 제품코드 (품번) for PRODUCT_CD (scripts/cpvc-journal-product-cd.sql); null when no 품목 was chosen from the catalog.
+     * An update never blanks a code already there (filled by scripts/cpvc-journal-product-cd-backfill.sql for older
+     * journals whose tablet copy has none).
+     */
     private fun productCode(form: org.json.JSONObject) = form.optString("productCode").trim().ifBlank { null }
 
     fun write(c: Connection, upload: InjectionJournalStore.Upload) {
@@ -78,7 +82,8 @@ internal object JournalServer {
         val at = Timestamp(upload.updatedAt)
         val updated = c.prepareStatement("""
             UPDATE dbo.$TABLE SET WRITER_NAME = ?, WORK_DATE = CONVERT(date, ?, 23), MACHINE_NO = ?, SHIFT = ?,
-                SOURCE = ?, FORM_JSON = ?, DELETED = ?, UPDATED_AT = ?, SYNCED_AT = SYSDATETIME(), PRODUCT_CD = ?
+                SOURCE = ?, FORM_JSON = ?, DELETED = ?, UPDATED_AT = ?, SYNCED_AT = SYSDATETIME(),
+                PRODUCT_CD = COALESCE(?, PRODUCT_CD)
             WHERE JOURNAL_UID = ? AND USER_ID = ? AND UPDATED_AT <= ?
         """.trimIndent()).use { s ->
             s.queryTimeout = 20

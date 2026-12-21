@@ -842,7 +842,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(second, "규격")
         show(second, form.optString("spec"), 2)
         sheet.text(second, "제품코드")
-        show(second, form.optString(PRODUCT_CODE)).cellWeight(1.5f)
+        show(second, form.optString(PRODUCT_CODE).ifBlank {
+            JournalItemCatalog.codeFor(assets, form.optString("item"), form.optString("spec"))
+        }).cellWeight(1.5f)
         sheet.text(second, "캐비티수")
         show(second, form.optString("cavity")).cellWeight(0.5f)
 
@@ -1642,6 +1644,12 @@ class CpvcJournalActivity : AppCompatActivity() {
             textSize = 12f
             isFocusable = false
             isCursorVisible = false
+            // A journal written before 제품코드 was kept gets it from its 품목·규격 when opened.
+            if (text.isBlank()) {
+                val item = original.optString("item")
+                val spec = original.optString("spec")
+                if (item.isNotBlank() && spec.isNotBlank()) setText(JournalItemCatalog.codeFor(assets, item, spec))
+            }
         }
         sheet.text(second, "캐비티수")
         val cavityCell = sheet.cell(second).apply { cellWeight(0.5f) }
