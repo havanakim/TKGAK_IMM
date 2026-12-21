@@ -69,13 +69,16 @@ internal object JournalServer {
      * Writes [upload] on [c]: inserts it, or updates the row of the same uid when it belongs to the same 사번 and is
      * not newer. A row of another 사번 or a newer one is left as it is (the upload is done either way).
      */
+    /** 제품코드 (품번) for PRODUCT_CD (scripts/cpvc-journal-product-cd.sql); null when no 품목 was chosen from the catalog. */
+    private fun productCode(form: org.json.JSONObject) = form.optString("productCode").trim().ifBlank { null }
+
     fun write(c: Connection, upload: InjectionJournalStore.Upload) {
         val e = upload.entry
         val form = e.form
         val at = Timestamp(upload.updatedAt)
         val updated = c.prepareStatement("""
             UPDATE dbo.$TABLE SET WRITER_NAME = ?, WORK_DATE = CONVERT(date, ?, 23), MACHINE_NO = ?, SHIFT = ?,
-                SOURCE = ?, FORM_JSON = ?, DELETED = ?, UPDATED_AT = ?, SYNCED_AT = SYSDATETIME()
+                SOURCE = ?, FORM_JSON = ?, DELETED = ?, UPDATED_AT = ?, SYNCED_AT = SYSDATETIME(), PRODUCT_CD = ?
             WHERE JOURNAL_UID = ? AND USER_ID = ? AND UPDATED_AT <= ?
         """.trimIndent()).use { s ->
             s.queryTimeout = 20
@@ -83,13 +86,14 @@ internal object JournalServer {
             s.setString(2, form.getString("date")); s.setString(3, form.getString("machine"))
             s.setString(4, form.optString("shift").ifBlank { null }); s.setString(5, e.source)
             s.setString(6, form.toString()); s.setBoolean(7, upload.deleted); s.setTimestamp(8, at)
-            s.setString(9, e.uid); s.setString(10, e.owner); s.setTimestamp(11, at)
+            s.setString(9, productCode(form))
+            s.setString(10, e.uid); s.setString(11, e.owner); s.setTimestamp(12, at)
             s.executeUpdate()
         }
         if (updated > 0) return
         c.prepareStatement("""
-            INSERT INTO dbo.$TABLE (JOURNAL_UID, USER_ID, WRITER_NAME, WORK_DATE, MACHINE_NO, SHIFT, SOURCE, FORM_JSON, DELETED, UPDATED_AT)
-            SELECT ?, ?, ?, CONVERT(date, ?, 23), ?, ?, ?, ?, ?, ?
+            INSERT INTO dbo.$TABLE (JOURNAL_UID, USER_ID, WRITER_NAME, WORK_DATE, MACHINE_NO, SHIFT, SOURCE, FORM_JSON, DELETED, UPDATED_AT, PRODUCT_CD)
+            SELECT ?, ?, ?, CONVERT(date, ?, 23), ?, ?, ?, ?, ?, ?, ?
             WHERE NOT EXISTS (SELECT 1 FROM dbo.$TABLE WITH (UPDLOCK, HOLDLOCK) WHERE JOURNAL_UID = ?)
         """.trimIndent()).use { s ->
             s.queryTimeout = 20
@@ -97,7 +101,7 @@ internal object JournalServer {
             s.setString(4, form.getString("date")); s.setString(5, form.getString("machine"))
             s.setString(6, form.optString("shift").ifBlank { null }); s.setString(7, e.source)
             s.setString(8, form.toString()); s.setBoolean(9, upload.deleted); s.setTimestamp(10, at)
-            s.setString(11, e.uid)
+            s.setString(11, productCode(form)); s.setString(12, e.uid)
             s.executeUpdate()
         }
     }
