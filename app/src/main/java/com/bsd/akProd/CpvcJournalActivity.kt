@@ -636,7 +636,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                     "측정시간" to 1,
                     "호기" to 1,
                     "근무조" to 1,
-                    "품목" to 4,
+                    "품목" to 3,
+                    "제품코드" to 2,
                     "등록자" to 2,
                     "사출·보압\n원본" to 1,
                     "계량·흘림방지\n원본" to 1,
@@ -645,7 +646,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     "삭제" to 1
                 )) sheet.text(head, title, span)
                 if (rows.isEmpty()) {
-                    sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 16, Color.WHITE, false)
+                    sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 17, Color.WHITE, false)
                 }
                 for (entry in rows) {
                     val form = entry.form
@@ -662,10 +663,14 @@ class CpvcJournalActivity : AppCompatActivity() {
                             form.optString("item"),
                             form.optString("spec")
                         ).filter(String::isNotBlank).joinToString(" / "),
-                        4,
+                        3,
                         fill,
                         false
                     ).gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    // 제품코드: kept with the journal, or (older journals) found from 품목·규격.
+                    sheet.text(row, form.optString(PRODUCT_CODE).ifBlank {
+                        JournalItemCatalog.codeFor(assets, form.optString("item"), form.optString("spec"))
+                    }.ifBlank { "—" }, 2, fill, false)
                     sheet.text(row, form.optString("writerName").ifBlank { entry.owner.ifBlank { owner } } +
                         if (entry.pending) "\n(서버 대기)" else "", 2, fill, false)
                     // Original photos: the injection capture lives on the form, metering and 온도 under their own keys.
