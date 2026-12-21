@@ -6,7 +6,9 @@ import java.math.BigDecimal
 internal object JournalItemCatalog {
     data class Item(
         val category: String, val detail: String, val spec: String, val cavity: String,
-        val standardCt: BigDecimal?, val standardWeight: BigDecimal, val insertWeight: BigDecimal
+        val standardCt: BigDecimal?, val standardWeight: BigDecimal, val insertWeight: BigDecimal,
+        /** 제품코드 (품번), the 7th column of cpvc-item-specs.tsv; blank when not given. */
+        val code: String = ""
     )
 
     fun load(assets: AssetManager): List<Item> {
@@ -33,7 +35,8 @@ internal object JournalItemCatalog {
                             if (category.isBlank()) continue
                             add(Item(category, detail, spec, standard[2], standard[3].toBigDecimalOrNull(),
                                 standard[4].toBigDecimalOrNull() ?: BigDecimal.ZERO,
-                                standard[5].toBigDecimalOrNull() ?: BigDecimal.ZERO))
+                                standard[5].toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                                standard.getOrNull(6)?.trim().orEmpty()))
                         }
                     }
                 }

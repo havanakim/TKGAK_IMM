@@ -835,14 +835,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(first, "등록분류", 2)
         show(first, form.optString("registrationType"), 2)
         val second = sheet.subRow(basicRows)
-        sheet.text(second, "호기", 2)
+        sheet.text(second, "호기")
         show(second, form.optString("machine"))
         sheet.text(second, "품목")
         show(second, form.optString("item"), 5)
         sheet.text(second, "규격")
-        show(second, form.optString("spec"), 3)
+        show(second, form.optString("spec"), 2)
+        sheet.text(second, "제품코드")
+        show(second, form.optString(PRODUCT_CODE)).cellWeight(1.5f)
         sheet.text(second, "캐비티수")
-        show(second, form.optString("cavity"))
+        show(second, form.optString("cavity")).cellWeight(0.5f)
 
         fun valueRows(
             title: String,
@@ -1618,7 +1620,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         pick(sheet.cell(first, 2), "registrationType", "등록분류", listOf("양산품", "초도품", "4M"))
 
         val second = sheet.subRow(basicRows)
-        sheet.text(second, "호기", 2).required()
+        sheet.text(second, "호기").required()
         pick(sheet.cell(second), "machine", "호기", machines)
         sheet.text(second, "품목").required()
         val itemCell = sheet.cell(second, 5)
@@ -1631,9 +1633,19 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         itemCell.addView(itemLine, LinearLayout.LayoutParams(-1, -2))
         sheet.text(second, "규격").required()
-        input(sheet.cell(second, 3), "spec", "규격", caption = false)
+        input(sheet.cell(second, 2), "spec", "규격", caption = false)
+        // 제품코드 (품번) comes with the 품목 chosen from the catalog; it is not typed.
+        sheet.text(second, "제품코드")
+        val codeCell = sheet.cell(second).apply { cellWeight(1.5f) }
+        input(codeCell, PRODUCT_CODE, "제품코드", caption = false)
+        edits.getValue(PRODUCT_CODE).apply {
+            textSize = 12f
+            isFocusable = false
+            isCursorVisible = false
+        }
         sheet.text(second, "캐비티수")
-        input(sheet.cell(second), "cavity", "캐비티수", InputType.TYPE_CLASS_NUMBER, caption = false)
+        val cavityCell = sheet.cell(second).apply { cellWeight(0.5f) }
+        input(cavityCell, "cavity", "캐비티수", InputType.TYPE_CLASS_NUMBER, caption = false)
         // The capture round is submitted with the journal but does not occupy a column in the printed form.
         fields["round"] = { original.optString("round") }
 
@@ -1697,6 +1709,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                         filling = true
                         edits.getValue("item").setText("$category / $detail")
                         edits.getValue("spec").setText(spec)
+                        edits.getValue(PRODUCT_CODE).setText(item.code)
                         edits.getValue("cavity").setText(item.cavity)
                         edits.getValue("standardCt")
                             .setText(item.standardCt?.takeIf { it.signum() > 0 }
@@ -2217,6 +2230,12 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    /** Sets the share of its row taken by the sheet cell holding this view (or by this cell itself). */
+    private fun View.cellWeight(value: Float) {
+        val cell = if (this is LinearLayout) this else parent as View
+        (cell.layoutParams as LinearLayout.LayoutParams).weight = value
+    }
+
     private fun selectOption(title: String, options: List<String>, select: (String) -> Unit) {
         AlertDialog.Builder(this).setTitle(title)
             .setItems(options.toTypedArray()) { _, index -> select(options[index]) }
@@ -2384,6 +2403,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value
 
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
+        /** 제품코드 (품번) of the 품목 chosen from the catalog. */
+        private const val PRODUCT_CODE = "productCode"
         /** 사출기 with a color HMI screen; every other CP 사출기 has a mono one. */
         private val colorHmiMachines = setOf("C01", "C02", "C03", "C04", "C05", "C06", "C16")
         private const val temperatureImageKey = "TEMPERATURE_ORIGINAL_IMAGE_ID"
