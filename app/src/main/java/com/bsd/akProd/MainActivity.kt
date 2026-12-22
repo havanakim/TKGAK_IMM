@@ -23,7 +23,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) AppUpdate.check(this, quiet = true)
         // Photos kept on this device before the DB table existed, or after a failed upload, go up now.
         CaptureOriginals.uploadPending(filesDir, user)
-        // 공정일지 saved on this tablet go to the server: every 15 minutes in batch, and once now in the background.
+        // 공정일지 saved on this tablet go to the server: every 5 minutes in batch, and once now in the background.
         JournalSync.schedule(applicationContext)
         Thread { runCatching { JournalSync.push(applicationContext, interactive = true) } }.start()
 
