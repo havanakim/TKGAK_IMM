@@ -27,6 +27,7 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -59,6 +60,16 @@ class TemperatureCaptureActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The text models load now, while the camera is being opened, instead of on the first photo.
+        lifecycleScope.launch {
+            val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            try {
+                runCatching { LcdOcrPipeline.recognize(latin, blank) }
+                if (!color) runCatching { LcdOcrPipeline.recognize(korean, blank) }
+            } finally {
+                blank.recycle()
+            }
+        }
         val padding = dp(16)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -178,7 +189,10 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var image: Bitmap? = null
             try {
-                image = withContext(Dispatchers.IO) { keepOriginal(uri); decode(uri) }
+                // The original is copied while the photo is decoded.
+                val kept = async(Dispatchers.IO) { keepOriginal(uri) }
+                image = withContext(Dispatchers.IO) { decode(uri) }
+                kept.await()
                 preview.bitmap = image
                 val read = TemperatureOcr(image, color).read(latin, korean = if (color) null else korean)
                 if (read.isEmpty()) {

@@ -3,7 +3,10 @@ package com.bsd.akProd
 import android.graphics.Bitmap
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /**
@@ -14,6 +17,11 @@ import kotlinx.coroutines.withContext
  */
 class TemperatureOcr(private val image: Bitmap, private val color: Boolean = false) {
     val log = StringBuilder()
+    private val spent = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private inline fun <T> timed(name: String, block: () -> T): T {
+        val start = System.nanoTime()
+        try { return block() } finally { spent.merge(name, (System.nanoTime() - start) / 1_000_000, Long::plus) }
+    }
 
     private fun words(text: Text) = text.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { e ->
         e.boundingBox?.let { r ->
@@ -28,13 +36,28 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         else TemperatureReader.headers(words(text)).isNotEmpty()
 
     /** Keys as in the journal: NH, H4~H1 and, when found, [TemperatureReader.OIL]. */
-    suspend fun read(latin: TextRecognizer, first: Text? = null, korean: TextRecognizer? = null): Map<String, String> {
+    suspend fun read(latin: TextRecognizer, first: Text? = null, korean: TextRecognizer? = null): Map<String, String> = coroutineScope {
+        val began = System.nanoTime()
         val votes = linkedMapOf<String, MutableMap<String, Int>>()
+        // Every whole-photo recognition starts now and runs while the earlier ones are counted (their zero checks
+        // are pixel work); they are still counted in the same order, so the votes are as when read one by one.
+        val originalText = if (first != null) CompletableDeferred(first)
+        else async { timed("ML Kit 원본") { LcdOcrPipeline.recognize(latin, image) } }
+        val koreanText = if (!color && korean != null)
+            async { runCatching { timed("ML Kit 한글") { LcdOcrPipeline.recognize(korean, image) } } } else null
+        val variants: List<Pair<String, (Bitmap) -> Bitmap>> =
+            listOf("대비" to { b -> MonoTableOcr.contrast(b) }, "노란 글자" to { b -> MonoTableOcr.yellowTextMask(b) })
+        val passes = variants.map { (pass, make) ->
+            pass to async {
+                val bitmap = timed("$pass 만들기") { withContext(Dispatchers.Default) { make(image) } }
+                try { timed("ML Kit $pass") { LcdOcrPipeline.recognize(latin, bitmap) } } finally { bitmap.recycle() }
+            }
+        }
         // Mono 작동유 is a Korean header: found once on the original, then read under it on every pass.
-        val oilHeader = if (!color && korean != null) {
-            runCatching { TemperatureReader.oilHeader(words(LcdOcrPipeline.recognize(korean, image))) }.getOrNull()
+        val oilHeader = koreanText?.let { text ->
+            runCatching { TemperatureReader.oilHeader(words(text.await().getOrThrow())) }.getOrNull()
                 .also { log.append("[온도 작동유 머리글] ${it?.text ?: "없음"}\n") }
-        } else null
+        }
         fun count(text: Text, pass: String) {
             val all = words(text)
             // Colored screen: 현재온도 (above the headers) and the heaters' 설정온도 (first row below, SP_ keys).
@@ -45,21 +68,16 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
                 val raw = if (color) ColorTemperatureReader.digits(w.text) else OcrNumericGlyphs.canonical(w.text)
                 // Mono only: the source-pixel zero check of the table reader. The slashed 0 of this font is read as 8
                 // (190 read 198), a real 8 (185) keeps its stacked holes. A "fix" adding 8/9s is refused.
-                val fixed = if (color) null else CaptureNumberCorrection.correct(image, w.left, w.top, w.right, w.bottom, w.text)?.takeIf { f -> f.count { it in "89" } <= raw.count { it in "89" } }
+                val fixed = if (color) null else timed("0 검사") { CaptureNumberCorrection.correct(image, w.left, w.top, w.right, w.bottom, w.text) }?.takeIf { f -> f.count { it in "89" } <= raw.count { it in "89" } }
                 if (fixed != null) log.append("[온도 0 보정] $key $raw -> $fixed\n")
                 Cp14TableReader.number(fixed ?: raw)?.let { key to it }
             }.toMap()
             log.append("[온도 $pass] $read\n")
             read.forEach { (k, v) -> votes.getOrPut(k) { linkedMapOf() }.let { it[v] = (it[v] ?: 0) + 1 } }
         }
-        val original = first ?: LcdOcrPipeline.recognize(latin, image)
+        val original = originalText.await()
         count(original, "원본")
-        val variants: List<Pair<String, (Bitmap) -> Bitmap>> =
-            listOf("대비" to { b -> MonoTableOcr.contrast(b) }, "노란 글자" to { b -> MonoTableOcr.yellowTextMask(b) })
-        for ((pass, make) in variants) {
-            val bitmap = withContext(Dispatchers.Default) { make(image) }
-            try { count(LcdOcrPipeline.recognize(latin, bitmap), pass) } finally { bitmap.recycle() }
-        }
+        for ((pass, text) in passes) count(text.await(), pass)
         val result = votes.mapNotNull { (key, options) ->
             val ranked = options.entries.sortedByDescending { it.value }
             val top = ranked.first()
@@ -71,11 +89,17 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
         run {
             val boxes = (if (color) ColorTemperatureReader.cellBoxes(words(original)) else TemperatureReader.cellBoxes(words(original)))
                 .filterKeys { it !in result }
-            for ((key, box) in boxes) {
-                // Plain and contrast crops; a red alarm cell (설정 202 on red) also from its red channel.
-                val readings = listOf(false, true).map { contrast -> readCell(latin, box, contrast) }
-                    .map { reading -> if (color || reading == null) reading else monoZero(key, box, reading) } +
-                    (if (color) listOfNotNull(readCell(latin, box, contrast = false, red = true)) else emptyList())
+            // Plain and contrast crops; a red alarm cell (설정 202 on red) also from its red channel. Every cell's crops
+            // are read at once; the cells are then decided one by one in the same order as before.
+            val started = System.nanoTime()
+            val pending = boxes.map { (key, box) ->
+                Triple(key, box, listOf(false, true).map { contrast -> async { readCell(latin, box, contrast) } } +
+                    (if (color) listOf(async { readCell(latin, box, contrast = false, red = true) }) else emptyList()))
+            }
+            for ((key, box, reads) in pending) {
+                val crops = reads.map { it.await() }
+                val readings = crops.take(2).map { reading -> if (color || reading == null) reading else monoZero(key, box, reading) } +
+                    crops.drop(2).filterNotNull()
                 log.append("[온도 칸 다시 읽기] $key $readings\n")
                 // These readings and the full-photo ones together: a value read at least twice and more often than
                 // any other (170 by the photo and the plain crop, the contrast crop reading nothing).
@@ -91,8 +115,11 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
                     result[key] = zero ?: value
                 }
             }
+            if (pending.isNotEmpty()) spent["칸 다시 읽기"] = (System.nanoTime() - started) / 1_000_000
         }
-        return result.also { log.append("[온도 결과] $it\n") }
+        log.append("[시간] ${(System.nanoTime() - began) / 1_000_000}ms ${image.width}x${image.height} [시간 내역] " +
+            spent.entries.sortedByDescending { it.value }.joinToString(" ") { "${it.key} ${it.value}ms" } + "\n")
+        result.also { log.append("[온도 결과] $it\n") }
     }
 
     /** Photo checks only: the enlarged cell image the zero shape check is run on, by cell key. */
