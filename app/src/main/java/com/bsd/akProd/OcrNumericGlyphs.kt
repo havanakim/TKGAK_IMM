@@ -8,8 +8,11 @@ object OcrNumericGlyphs {
             if(raw[i]=='0' && c in "89" || raw[i]=='8' && c=='0') raw[i] else c
         }.joinToString("")
     }
+    // Compiled once: called on every OCR word of every pass.
+    private val whitespace=Regex("\\s")
+    private val numberLike=Regex("[0-9BaoO]+(?:\\.[0-9BaoO]+)?")
     fun canonical(text:String):String {
-        val raw=text.replace(Regex("\\s"),"")
-        return if(raw.matches(Regex("[0-9BaoO]+(?:\\.[0-9BaoO]+)?"))) raw.replace('B','8').replace('a','8').replace('O','0').replace('o','0') else raw
+        val raw=text.replace(whitespace,"")
+        return if(raw.matches(numberLike)) raw.replace('B','8').replace('a','8').replace('O','0').replace('o','0') else raw
     }
 }

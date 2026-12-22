@@ -9,6 +9,7 @@ import android.os.SystemClock
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,6 +22,7 @@ import java.io.File
  * Run: am instrument -w -e timing true [-e limit N] [-e skip k,c,y,L1,L2] com.bsd.akProd.test/com.bsd.akProd.MonoFullPhotoInstrumentation
  */
 object MonoTiming {
+    var cells = false
     private var checks = 0
     private val mismatches = mutableListOf<String>()
     /**
@@ -93,6 +95,49 @@ object MonoTiming {
         return out
     }
 
+    /** First vs later calls of fresh ML Kit clients on one photo: how much of the first photo's time is model loading. */
+    fun warm(instrumentation: Instrumentation, target: Context) {
+        val out = JSONArray()
+        try {
+            val file = File(target.filesDir, "cp14").listFiles { f -> f.isFile && f.name.endsWith(".jpg") }.orEmpty().maxByOrNull { it.lastModified() }!!
+            val image = BitmapFactory.decodeFile(file.absolutePath)!!
+            val tiny = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            runBlocking {
+                for (warmFirst in listOf(false, true, false, true)) {
+                    val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    val korean = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+                    var mark = SystemClock.elapsedRealtime()
+                    fun lap(): Long { val now = SystemClock.elapsedRealtime(); return (now - mark).also { mark = now } }
+                    val row = JSONObject().put("warmFirst", warmFirst)
+                    if (warmFirst) {
+                        kotlinx.coroutines.coroutineScope {
+                            val a = async { LcdOcrPipeline.recognize(korean, tiny) }
+                            val b = async { LcdOcrPipeline.recognize(latin, tiny) }
+                            a.await(); b.await()
+                        }
+                        row.put("warmMs", lap())
+                    }
+                    LcdOcrPipeline.recognize(korean, image); row.put("korean1", lap())
+                    LcdOcrPipeline.recognize(latin, image); row.put("latin1", lap())
+                    LcdOcrPipeline.recognize(korean, image); row.put("korean2", lap())
+                    LcdOcrPipeline.recognize(latin, image); row.put("latin2", lap())
+                    // Both engines at once, as the front passes could run.
+                    kotlinx.coroutines.coroutineScope {
+                        val a = async { LcdOcrPipeline.recognize(korean, image) }
+                        val b = async { LcdOcrPipeline.recognize(latin, image) }
+                        a.await(); b.await()
+                    }
+                    row.put("bothAtOnce", lap())
+                    out.put(row); latin.close(); korean.close()
+                    File(target.filesDir, "mono-timing.json").writeText(out.toString(2))
+                }
+            }
+            instrumentation.finish(Activity.RESULT_OK, Bundle())
+        } catch (e: Throwable) {
+            instrumentation.finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", e.stackTraceToString()) })
+        }
+    }
+
     fun run(instrumentation: Instrumentation, target: Context, limit: Int, skip: Set<String>) {
         val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val korean = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
@@ -117,8 +162,9 @@ object MonoTiming {
                         runs.put(JSONObject().put("page", page).put("wrongPage", ocr.wrongPage)
                             .put("runMs", decideStart - runStart).put("decideMs", SystemClock.elapsedRealtime() - decideStart)
                             .put("filled", decided)
-                            .put("laps", JSONArray(ocr.log.lines().filter { it.startsWith("[시간]") }))
-                            .put("cells", if (ocr.wrongPage) JSONArray() else cellParts(image, ocr, latin)))
+                            .put("values", if (ocr.wrongPage) JSONObject() else JSONObject(ocr.decideAll().mapValues { (_, d) -> d.value ?: ("?" + d.cell.value) }))
+                            .put("laps", JSONArray(ocr.log.lines().filter { it.startsWith("[시간") }))
+                            .put("cells", if (ocr.wrongPage || !cells) JSONArray() else cellParts(image, ocr, latin)))
                         val other = ocr.suggestedPage
                         if (!ocr.wrongPage || other == null || other == page) break
                         page = other

@@ -148,28 +148,39 @@ object Cp14TableReader {
         val miraconHeaders: Int = 0
     )
 
-    private fun compact(text: String) = text.uppercase().replace(Regex("[\\s<>=→←:：()]"), "")
+    // Compiled once: table reading runs these on every word of every OCR pass, and compiling a Regex per call
+    // cost a slow tablet a second or more per photo.
+    private val compactChars = Regex("[\\s<>=→←:：()]")
+    private val header1P = Regex("^1P"); private val header1V = Regex("^1V"); private val headerIF = Regex("^[1L|]F")
+    private val headerRV = Regex("^[RB][UVW]"); private val headerIV = Regex("^[I1L|][UW](?=[1-5SIZ]${'$'})")
+    private val headerS = Regex("^[8${'$'}](?=[1-5SI]${'$'})"); private val headerIF0 = Regex("IF[0OØ]")
+    private val headerIHT = Regex("[I1L|]HT"); private val headerMiracon = Regex("M(BP[1-3]|R[1-3S]|S[650B])")
+    private val headerSpeed = Regex("(SB\\.?|S8\\.?)?SPEED"); private val headerR = Regex("R([1-3])")
+    private val headerCode = Regex("^(IF|IP|IV|HP|HT|RV|BP|S)([1-5SIZ])$")
+    private val whitespace = Regex("\\s"); private val plainNumber = Regex("[0-9]{1,9}(?:\\.[0-9]{1,4})?")
+    private val leadingArrow = Regex("^[<>=({\\[\\-—~]+")
+    private fun compact(text: String) = text.uppercase().replace(compactChars, "")
     private fun header(text: String): String? {
-        val cleaned = compact(text).replace(Regex("^1P"), "IP").replace(Regex("^1V"), "IV")
-            .replace(Regex("^[1L|]F"), "IF")
-            .replace(Regex("^[RB][UVW]"), "RV")
+        val cleaned = compact(text).replace(header1P, "IP").replace(header1V, "IV")
+            .replace(headerIF, "IF")
+            .replace(headerRV, "RV")
             // The mono LCD font draws V like U; ML Kit reads IV1..IV5 as IU1/IUi/IUZ/IUS.
-            .replace(Regex("^[I1L|][UW](?=[1-5SIZ]${'$'})"), "IV")
-            .replace(Regex("^[8${'$'}](?=[1-5SI]${'$'})"), "S")
+            .replace(headerIV, "IV")
+            .replace(headerS, "S")
         // PB 사출 화면의 마지막 위치 IF0 (IF1 <= IF0).
-        if (cleaned.matches(Regex("IF[0OØ]"))) return "IF0"
+        if (cleaned.matches(headerIF0)) return "IF0"
         // MIRACON-I 사출 및 보압: IHT heads the first 보압 time (HP3's column).
-        if (cleaned.matches(Regex("[I1L|]HT"))) return "IHT"
+        if (cleaned.matches(headerIHT)) return "IHT"
         // Anchors fed back between passes keep their MIRACON key.
-        if (cleaned.matches(Regex("M(BP[1-3]|R[1-3S]|S[650B])"))) return cleaned
+        if (cleaned.matches(headerMiracon)) return cleaned
         // MIRACON-I headers: R1~R3, SB.SPEED, S6 and SB (SB stays separate here; see [alias]).
-        if (cleaned.matches(Regex("(SB\\.?|S8\\.?)?SPEED"))) return "RS"
-        Regex("R([1-3])").matchEntire(cleaned)?.let { return "R" + it.groupValues[1] }
+        if (cleaned.matches(headerSpeed)) return "RS"
+        headerR.matchEntire(cleaned)?.let { return "R" + it.groupValues[1] }
         if (cleaned == "S6" || cleaned == "SG") return "S6"
         if (cleaned == "SB") return "SB"
         if (cleaned in setOf("S0", "SO", "S8", "SØ")) return "S0"
         val match =
-            Regex("^(IF|IP|IV|HP|HT|RV|BP|S)([1-5SIZ])$").matchEntire(cleaned) ?: return null
+            headerCode.matchEntire(cleaned) ?: return null
         val digit = when (match.groupValues[2]) {
             "S" -> "5"; "I" -> "1"; "Z" -> "2"; else -> match.groupValues[2]
         }
@@ -177,8 +188,8 @@ object Cp14TableReader {
     }
 
     fun number(text: String): String? {
-        val value = text.trim().replace(Regex("\\s"), "").replace('O', '0').replace('o', '0')
-        return value.takeIf { it.matches(Regex("[0-9]{1,9}(?:\\.[0-9]{1,4})?")) }
+        val value = text.trim().replace(whitespace, "").replace('O', '0').replace('o', '0')
+        return value.takeIf { it.matches(plainNumber) }
             ?.toBigDecimal()?.stripTrailingZeros()?.toPlainString()
     }
 
@@ -235,7 +246,7 @@ object Cp14TableReader {
                 // ML Kit returns "<==IF4" as one word; the arrow would pull the column centre left of
                 // the printed IF4 and cut the last digit of the value under it. Keep only the code glyphs.
                 val first = group.first()
-                val arrow = Regex("^[<>=({\\[\\-—~]+").find(first.text)?.value?.length ?: 0
+                val arrow = leadingArrow.find(first.text)?.value?.length ?: 0
                 val left = if (arrow in 1 until first.text.length)
                     first.left + (first.right - first.left) * arrow / first.text.length
                 else first.left

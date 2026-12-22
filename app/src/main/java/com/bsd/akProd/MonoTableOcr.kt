@@ -9,6 +9,8 @@ import com.google.mlkit.vision.text.TextRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -145,6 +147,17 @@ class MonoTableOcr(
                 }
             }
 
+    /** Time spent in each check of [accept], summed per stage and written after its [시간] line. */
+    private val spent = linkedMapOf<String, Long>()
+    private inline fun <T> timed(name: String, block: () -> T): T {
+        val start = android.os.SystemClock.elapsedRealtime()
+        try {
+            return block()
+        } finally {
+            synchronized(spent) { spent[name] = (spent[name] ?: 0L) + android.os.SystemClock.elapsedRealtime() - start }
+        }
+    }
+
     fun accept(
         text: Text, width: Int = image.width, height: Int = image.height,
         roi: RectF = RectF(0f, 0f, 1f, 1f), pass: String = "원본"
@@ -158,7 +171,7 @@ class MonoTableOcr(
         if (roi.width() < .5f || pass.startsWith("칸별") || pass == "미수집 칸 확대") log.append("[원문] " + text.text.replace("\n", " / ") + "\n")
         // A re-read strip of the 냉각 시간 row holds no label: the one found on the full photo marks the row.
         val coolLabel = coolRow?.takeIf { roi.width() < 1f && it.text.contains("각") && tokens.none { t -> t.text.contains("각") } }
-        val parsed = Cp14TableReader.read(tokens + anchors.values + listOfNotNull(coolLabel), page)
+        val parsed = timed("표 읽기") { Cp14TableReader.read(tokens + anchors.values + listOfNotNull(coolLabel), page) }
         if (page == Cp14TableReader.METERING && suckBackMarker == null && roi.width() >= .5f)
             suckBackMarker = Cp14TableReader.suckBackMarker(tokens)
         if (page == Cp14TableReader.METERING && coolFromMarkers == null && roi.width() >= .5f)
@@ -229,10 +242,10 @@ class MonoTableOcr(
             } ?: listOf(left, top, right, bottom)
             // The check exists to turn misread 8/9 back into 0. On small photos it can instead invent
             // 8s (030.0 -> 830.0, 53 -> 853.0); a "correction" with more 8/9 than the reading is refused.
-            val zeroCheck = CaptureNumberCorrection.correct(
+            val zeroCheck = timed("0 검사") { CaptureNumberCorrection.correct(
                 source, pl, pt, pr, pb, glyphs.joinToString("") { it.text },
                 context, Cp14TableReader.MACHINE
-            )?.takeIf { fixed -> fixed.count { it in "89" } <= rawText.count { it in "89" } }
+            ) }?.takeIf { fixed -> fixed.count { it in "89" } <= rawText.count { it in "89" } }
             // A decimal digit OCR gave as a letter ("152. E") was probed as 8: kept only when the pixels turn exactly
             // that digit into a 0 and change nothing else (53.8 → 53.0, never 953.0).
             if (glyphs.any { it in probes } && zeroCheck?.let { Cp14TableReader.number(it) } != Cp14TableReader.number(rawText.dropLast(1) + "0")) {
@@ -242,8 +255,8 @@ class MonoTableOcr(
             // glyphs like an 8; only a positively verified zero shape replaces them, a real 3/6 stays.
             val base = zeroCheck ?: OcrNumericGlyphs.canonical(glyphs.joinToString("") { it.text })
             // A 2/3/6 shaped like the cell's own 0s is a slashed 0 too (000.0 read as 200.0) — [GlyphConsistency].
-            val slashed = zeroFromThreeOrSix(base, pl, pt, pr, pb, source)
-                ?: glyphConsistent(source, pl, pt, pr, pb, base)?.also { log.append("[글자 일관성] $key : $base -> $it\n") }
+            val slashed = timed("3·6 검사") { zeroFromThreeOrSix(base, pl, pt, pr, pb, source) }
+                ?: timed("글자 일관성") { glyphConsistent(source, pl, pt, pr, pb, base) }?.also { log.append("[글자 일관성] $key : $base -> $it\n") }
             if (slashed != null) {
                 Cp14TableReader.number(base)
                     ?.let { beforeZeroCorrection.getOrPut(key) { mutableSetOf() }.add(it) }
@@ -259,8 +272,8 @@ class MonoTableOcr(
                 log.append("[0/8/9 형태 보정] $key : " + original.value + " -> " + corrected + "\n")
                 original.copy(value = Cp14TableReader.number(corrected) ?: original.value)
             } else original
-            if (corrected == null && CaptureNumberCorrection.needsSegmentReview(
-                    source, pl, pt, pr, pb, glyphs.joinToString("") { it.text })
+            if (corrected == null && timed("획 검토") { CaptureNumberCorrection.needsSegmentReview(
+                    source, pl, pt, pr, pb, glyphs.joinToString("") { it.text }) }
             ) segmentReview.add(key)
             val shown = corrected ?: glyphs.joinToString("") { it.text }
             // The cursor box often hides the last digit (02.7 read as 02): a cursor reading counts only in the
@@ -336,44 +349,41 @@ class MonoTableOcr(
         fun lap(name: String) {
             val now = android.os.SystemClock.elapsedRealtime()
             log.append("[시간] $name ${now - mark}ms\n"); mark = now
+            synchronized(spent) {
+                if (spent.isNotEmpty()) log.append("[시간 내역] " + spent.entries.joinToString { "${it.key} ${it.value}ms" } + "\n")
+                spent.clear()
+            }
         }
-        // The 12MP contrast/mask bitmaps are built off the UI thread while the first OCR runs.
-        // Not children of the caller: a cancelled screen must not wait on them, and finally releases them.
+        // The 대비 and 노란 글자 reads (12MP bitmap built, then ML Kit) run off the caller, not as its children (a
+        // cancelled screen must not wait on them), while the 원본 한글 result is being checked. Their results are
+        // still taken in the same order as before, so the outcome does not change. Each job releases its own
+        // bitmap; an early return cancels the ones that have not reached ML Kit yet.
         val scope = CoroutineScope(Dispatchers.Default)
-        val contrastJob =
-            if ("대비" !in skip) scope.async(Dispatchers.Default) { contrast(image) } else null
-        val maskJob =
-            if ("노란 글자" !in skip) scope.async(Dispatchers.Default) { yellowTextMask(image) } else null
+        fun read(build: (Bitmap) -> Bitmap) = scope.async {
+            val bitmap = build(image)
+            try {
+                ensureActive()
+                runCatching { LcdOcrPipeline.recognize(latin, bitmap) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        val contrastJob = if ("대비" !in skip) read { contrast(it) } else null
+        val maskJob = if ("노란 글자" !in skip) read { yellowTextMask(it) } else null
+        var finished = false
         try {
-            if ("원본 한글" !in skip) runCatching { accept(LcdOcrPipeline.recognize(korean, image)) }
+            if ("원본 한글" !in skip) runCatching { accept(timed("ML Kit") { LcdOcrPipeline.recognize(korean, image) }) }
             lap("원본 한글")
             if (!alive() || wrongPage) return
-            contrastJob?.await()?.let { contrast ->
-                try {
-                    runCatching { accept(LcdOcrPipeline.recognize(latin, contrast)) }
-                } finally {
-                    contrast.recycle()
-                }
-            }
+            contrastJob?.let { job -> timed("앞선 읽기 대기") { job.await() }.onSuccess { runCatching { accept(it) } } }
             lap("대비")
             if (!alive()) return
-            maskJob?.await()?.let { mask ->
-                try {
-                    runCatching { accept(LcdOcrPipeline.recognize(latin, mask)) }
-                } finally {
-                    mask.recycle()
-                }
-            }
+            maskJob?.let { job -> timed("앞선 읽기 대기") { job.await() }.onSuccess { runCatching { accept(it) } } }
             lap("노란 글자")
             if (!alive()) return
+            finished = true
         } finally {
-            // An early return must not leak a 12MP bitmap that is still being built: release it once ready.
-            val jobs = listOfNotNull(contrastJob, maskJob)
-            CoroutineScope(Dispatchers.Default).launch {
-                jobs.forEach { job ->
-                    runCatching { job.await() }.getOrNull()?.takeIf { !it.isRecycled }?.recycle()
-                }
-            }
+            if (!finished) scope.cancel()
         }
         LcdOcrPipeline.run(
             // Only CLAHE and Otsu: on the 6-photo regression the two directional-closing passes added
