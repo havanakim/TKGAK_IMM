@@ -10,6 +10,12 @@ import kotlin.math.abs
 
 /** Green stage rectangles bound the upper grid; lower controls never supply measurements. */
 object ColoredHmiOcr {
+    /** Time per kind of work in the last [read], written at the end of its log. */
+    private val spent=linkedMapOf<String,Long>()
+    private inline fun <T> timed(name:String,block:()->T):T {
+        val start=android.os.SystemClock.elapsedRealtime()
+        try { return block() } finally { synchronized(spent) { spent[name]=(spent[name] ?: 0L)+android.os.SystemClock.elapsedRealtime()-start } }
+    }
     data class Result(val values:Map<String,String>,val regions:Map<String,RectF>,val details:String,val review:Set<String> = emptySet())
     fun headers(image:Bitmap):List<RectF> {
         if(!OpenCVLoader.initLocal()) return emptyList()
@@ -42,7 +48,8 @@ object ColoredHmiOcr {
     }
     suspend fun read(image:Bitmap,page:String,korean:TextRecognizer,latin:TextRecognizer):Result {
         val started=android.os.SystemClock.elapsedRealtime()
-        val boxes=headers(image); val log=StringBuilder("green headers=${boxes.size} $boxes\n")
+        spent.clear()
+        val boxes=timed("녹색 머리글") { headers(image) }; val log=StringBuilder("green headers=${boxes.size} $boxes\n")
         val labels=Cp3TableReader.labelsFor(page); val rows=Cp3TableReader.rowsFor(page).keys.toList()
         val values=linkedMapOf<String,String>(); val regions=linkedMapOf<String,RectF>()
         val review=linkedSetOf<String>()
@@ -54,7 +61,7 @@ object ColoredHmiOcr {
         val titles=mutableListOf<String>()
         val read=boxes.map { box ->
             val header=crop(RectF((box.left-.005f).coerceAtLeast(0f),(box.top-.003f).coerceAtLeast(0f),(box.right+.005f).coerceAtMost(1f),(box.bottom+.003f).coerceAtMost(1f)))
-            val title=try { LcdOcrPipeline.recognize(korean,header).text.replace(Regex("\\s"),"") } finally { header.recycle() }
+            val title=try { timed("ML Kit") { LcdOcrPipeline.recognize(korean,header) }.text.replace(Regex("\\s"),"") } finally { header.recycle() }
             titles.add(title)
             val normalizedTitle=title.replace("사품","사출").replace("차출","사출").replace(Regex("(계량|계랑|계령|게량)A"),"계량4").let { if(it.endsWith("림방지")) it+"1" else it }
             val match=Regex(if(page==Cp3TableReader.METERING) "(계량|계랑|계령|게량|흘림방지|홀림방지|을림방지|를림방지)([1-5])" else "(보압|사출)([1-5])").find(normalizedTitle)
@@ -79,7 +86,7 @@ object ColoredHmiOcr {
             val stageRows=if(stage=="SUCKBACK_2") rows else rows.filter { "${stage}_$it" !in Cp3TableReader.disabledFor(page) }
             val count=stageRows.size
             val roi=RectF(box.left,box.bottom+.08f*box.height(),box.right,(box.bottom+box.height()*5.7f).coerceAtMost(1f))
-            val rawSource=crop(roi); val source=LcdOcrPipeline.smoothDisplay(rawSource); val enlarged=Bitmap.createScaledBitmap(source,source.width*2,source.height*2,true)
+            val rawSource=crop(roi); val source=timed("흐림") { LcdOcrPipeline.smoothDisplay(rawSource) }; val enlarged=Bitmap.createScaledBitmap(source,source.width*2,source.height*2,true)
             val votes=linkedMapOf<String,MutableMap<String,Int>>()
             val centers=mutableMapOf<Int,Float>()
             val verified=mutableMapOf<String,MutableSet<String>>()
@@ -91,14 +98,14 @@ object ColoredHmiOcr {
                 if(key !in labels || key in Cp3TableReader.disabledFor(page)) return
                 if(stageRows[index]=="POSITION" && !raw.contains('.')) return
                 // This font's zero is dotted (two walls, centre dot); its own shape check may turn an OCR 8/9 into 0.
-                val dotted=ColorZeroGlyph.correct(image,region.left,region.top,region.right,region.bottom,raw)
-                val corrected=dotted ?: CaptureNumberCorrection.correct(image,region.left,region.top,region.right,region.bottom,raw)
+                val dotted=timed("점 0 검사") { ColorZeroGlyph.correct(image,region.left,region.top,region.right,region.bottom,raw) }
+                val corrected=dotted ?: timed("0 검사") { CaptureNumberCorrection.correct(image,region.left,region.top,region.right,region.bottom,raw) }
                 // Do not turn an OCR zero into an eight or nine because of panel moire.
                 val safe=dotted ?: corrected?.let { OcrNumericGlyphs.preserveColorDigits(raw,it) }
                 if(dotted!=null) log.append("$key dotted-zero $raw->$dotted\n")
                 val numeric=Cp3TableReader.number(safe ?: raw) ?: return
                 if(safe!=null && safe!=raw) verified.getOrPut(key) { linkedSetOf() }.add(numeric)
-                if(raw.any { it in "89" } && (corrected!=null || CaptureNumberCorrection.needsSegmentReview(image,region.left,region.top,region.right,region.bottom,raw))) uncertain.getOrPut(key) { linkedSetOf() }.add(numeric)
+                if(raw.any { it in "89" } && (corrected!=null || timed("획 검토") { CaptureNumberCorrection.needsSegmentReview(image,region.left,region.top,region.right,region.bottom,raw) })) uncertain.getOrPut(key) { linkedSetOf() }.add(numeric)
                 val tally=votes.getOrPut(key) { linkedMapOf() }; tally[numeric]=(tally[numeric] ?: 0)+1
                 regions[key]=region
             }
@@ -158,7 +165,7 @@ object ColoredHmiOcr {
             }
             try {
                 stageRows.forEachIndexed { index,row -> rowModels[row]?.let { centers[index]=box.bottom+it*box.height() } }
-                accept(LcdOcrPipeline.recognize(latin,enlarged),enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"original")
+                accept(timed("ML Kit") { LcdOcrPipeline.recognize(latin,enlarged) },enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"original")
                 LcdOcrPipeline.run(source,latin,selected=true,modes=2,targetHeight=700,
                     shouldContinue={ votes.size<count || votes.values.any { tally -> tally.values.maxOrNull().let { it==null || it<2 } } },accept=::accept,notice={ log.append(it) })
                 if(centers.size==count) for(index in stageRows.indices) {
@@ -167,7 +174,7 @@ object ColoredHmiOcr {
                     if(selected!=null && selected.none { it in "89" }) continue
                     val gap=centers.values.sorted().zipWithNext { a,b -> b-a }.sorted().let { it[it.size/2] }
                     val cellRoi=RectF(box.left,(centers.getValue(index)-gap*.4f).coerceAtLeast(roi.top),box.right,(centers.getValue(index)+gap*.4f).coerceAtMost(roi.bottom))
-                    val rawCell=crop(cellRoi); val cell=LcdOcrPipeline.smoothDisplay(rawCell); val large=Bitmap.createScaledBitmap(cell,cell.width*3,cell.height*3,true)
+                    val rawCell=crop(cellRoi); val cell=timed("흐림") { LcdOcrPipeline.smoothDisplay(rawCell) }; val large=Bitmap.createScaledBitmap(cell,cell.width*3,cell.height*3,true)
                     fun cellRead(text:com.google.mlkit.vision.text.Text,w:Int,h:Int,local:RectF,pass:String) {
                         val numericElements=text.textBlocks.flatMap { it.lines }.flatMap { it.elements }.map { OcrNumericGlyphs.canonical(it.text.replace(',','.')) }.filter { Cp3TableReader.number(it)!=null }
                         val raw=OcrNumericGlyphs.canonical(text.text.replace(',','.')).let { if(Cp3TableReader.number(it)!=null) it else numericElements.singleOrNull() ?: return }
@@ -183,20 +190,20 @@ object ColoredHmiOcr {
                         addVote(index,raw,glyphs); log.append("$key cell-$pass=$raw\n")
                     }
                     try {
-                        cellRead(LcdOcrPipeline.recognize(latin,large),large.width,large.height,RectF(0f,0f,1f,1f),"original")
+                        cellRead(timed("ML Kit") { LcdOcrPipeline.recognize(latin,large) },large.width,large.height,RectF(0f,0f,1f,1f),"original")
                         // An alarm cell is red behind dark digits; in gray the red is as dark as the digits and the
                         // number disappears. With the red turned white it reads like any other cell.
-                        redFree(rawCell)?.let { clean ->
+                        timed("빨간 칸") { redFree(rawCell) }?.let { clean ->
                             log.append("$key red-free\n")
                             val big=Bitmap.createScaledBitmap(clean,clean.width*3,clean.height*3,true)
                             try {
-                                cellRead(LcdOcrPipeline.recognize(latin,big),big.width,big.height,RectF(0f,0f,1f,1f),"red-free")
-                                cellRead(LcdOcrPipeline.recognize(korean,big),big.width,big.height,RectF(0f,0f,1f,1f),"red-free-korean")
+                                cellRead(timed("ML Kit") { LcdOcrPipeline.recognize(latin,big) },big.width,big.height,RectF(0f,0f,1f,1f),"red-free")
+                                cellRead(timed("ML Kit") { LcdOcrPipeline.recognize(korean,big) },big.width,big.height,RectF(0f,0f,1f,1f),"red-free-korean")
                             } finally { big.recycle(); clean.recycle() }
                         }
                         // A red block behind the digits only, with thin dark digits: the block alone, stretched to
                         // black on white.
-                        redDigits(rawCell)?.let { red ->
+                        timed("빨간 칸") { redDigits(rawCell) }?.let { red ->
                             val digits=red.image; val local=red.local
                             // Bare upright strokes only: read from their shape. One vote, so it counts only when
                             // another reading of the cell agrees.
@@ -208,7 +215,7 @@ object ColoredHmiOcr {
                             val scale=(120f/digits.height).coerceAtLeast(3f)
                             val big=Bitmap.createScaledBitmap(digits,(digits.width*scale).toInt(),(digits.height*scale).toInt(),true)
                             try {
-                                val latinText=LcdOcrPipeline.recognize(latin,big); val koreanText=LcdOcrPipeline.recognize(korean,big)
+                                val latinText=timed("ML Kit") { LcdOcrPipeline.recognize(latin,big) }; val koreanText=timed("ML Kit") { LcdOcrPipeline.recognize(korean,big) }
                                 log.append("$key red-digits raw=[${latinText.text.replace('\n',' ')}] korean=[${koreanText.text.replace('\n',' ')}]\n")
                                 cellRead(latinText,big.width,big.height,local,"red-digits")
                                 cellRead(koreanText,big.width,big.height,local,"red-digits-korean")
@@ -217,13 +224,13 @@ object ColoredHmiOcr {
                         if(votes[key].orEmpty().keys.any { it.any { c -> c in "89" } }) {
                             val rawLarge=Bitmap.createScaledBitmap(rawCell,rawCell.width*3,rawCell.height*3,true)
                             try {
-                                cellRead(LcdOcrPipeline.recognize(korean,rawLarge),rawLarge.width,rawLarge.height,RectF(0f,0f,1f,1f),"source-korean")
-                                cellRead(LcdOcrPipeline.recognize(korean,large),large.width,large.height,RectF(0f,0f,1f,1f),"clean-korean")
+                                cellRead(timed("ML Kit") { LcdOcrPipeline.recognize(korean,rawLarge) },rawLarge.width,rawLarge.height,RectF(0f,0f,1f,1f),"source-korean")
+                                cellRead(timed("ML Kit") { LcdOcrPipeline.recognize(korean,large) },large.width,large.height,RectF(0f,0f,1f,1f),"clean-korean")
                             } finally { rawLarge.recycle() }
                         }
                         LcdOcrPipeline.run(cell,latin,selected=true,modes=2,shouldContinue={ choice(key)==null },accept=::cellRead,notice={})
                         // No reading at all: a lone "0" that ML Kit skipped is accepted only from its verified shape.
-                        val lone=votes[key].isNullOrEmpty() && stageRows[index] in setOf("PRESSURE","SPEED") && ColorZeroGlyph.loneZero(image,cellRoi)
+                        val lone=votes[key].isNullOrEmpty() && stageRows[index] in setOf("PRESSURE","SPEED") && timed("점 0 검사") { ColorZeroGlyph.loneZero(image,cellRoi) }
                         if(votes[key].isNullOrEmpty()) log.append("$key no-reading lone=$lone\n")
                         if(lone) {
                             votes.getOrPut(key) { linkedMapOf() }["0"]=2
@@ -233,7 +240,7 @@ object ColoredHmiOcr {
                         // A "0.0" time/position (empty 보압 stage) read not at all or only as 0 once: accepted from the
                         // verified shape of its two dotted zeros; any other reading of the cell leaves it to the votes.
                         if(choice(key)==null && stageRows[index] in setOf("TIME","POSITION") && votes[key].orEmpty().keys.all { it=="0" }) {
-                            val zero=ColorZeroGlyph.zeroPointZero(image,cellRoi)
+                            val zero=timed("점 0 검사") { ColorZeroGlyph.zeroPointZero(image,cellRoi) }
                             log.append("$key zero-point-zero=$zero cell=${cellRoi.toShortString()}\n")
                             if(zero) {
                                 votes.getOrPut(key) { linkedMapOf() }["0"]=2
@@ -258,10 +265,11 @@ object ColoredHmiOcr {
                 }
             } finally { enlarged.recycle(); source.recycle(); if(rawSource!==source) rawSource.recycle() }
         }
-        if(page==Cp3TableReader.METERING) readCoolTime(image,korean,latin,log)?.let { (value,region) ->
+        if(page==Cp3TableReader.METERING) timed("냉각시간 전체") { readCoolTime(image,korean,latin,log) }?.let { (value,region) ->
             values[Cp3TableReader.COOL_TIME]=value; regions[Cp3TableReader.COOL_TIME]=region
         }
         log.append("elapsedMs=${android.os.SystemClock.elapsedRealtime()-started}\n")
+        log.append("[시간 내역] "+spent.entries.joinToString { "${it.key} ${it.value}ms" }+"\n")
         return Result(values,regions,log.toString(),review)
     }
 
@@ -271,7 +279,7 @@ object ColoredHmiOcr {
      * out, enlarged and read several times; a value read at least twice and more often than any other is kept.
      */
     private suspend fun readCoolTime(image:Bitmap,korean:TextRecognizer,latin:TextRecognizer,log:StringBuilder):Pair<String,RectF>? {
-        val text=LcdOcrPipeline.recognize(korean,image)
+        val text=timed("ML Kit") { LcdOcrPipeline.recognize(korean,image) }
         val label=text.textBlocks.flatMap { it.lines }.flatMap { it.elements }
             .filter { Regex("[냉넹]각").containsMatchIn(it.text) }.mapNotNull { it.boundingBox }
             .map { RectF(it.left.toFloat()/image.width,it.top.toFloat()/image.height,it.right.toFloat()/image.width,it.bottom.toFloat()/image.height) }
@@ -314,8 +322,8 @@ object ColoredHmiOcr {
                     Cp3TableReader.number(fixed ?: raw)?.let { votes[it]=(votes[it] ?: 0)+1; log.append("cool-time photo-korean=$raw${if(fixed!=null) " -> $fixed" else ""}\n") }
                 }
             }
-            accept(LcdOcrPipeline.recognize(latin,enlarged),enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"original")
-            accept(LcdOcrPipeline.recognize(korean,enlarged),enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"korean")
+            accept(timed("ML Kit") { LcdOcrPipeline.recognize(latin,enlarged) },enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"original")
+            accept(timed("ML Kit") { LcdOcrPipeline.recognize(korean,enlarged) },enlarged.width,enlarged.height,RectF(0f,0f,1f,1f),"korean")
             LcdOcrPipeline.run(source,latin,selected=true,modes=2,accept=::accept,notice={})
         } finally { enlarged.recycle(); source.recycle() }
         val ranked=votes.entries.sortedByDescending { it.value }

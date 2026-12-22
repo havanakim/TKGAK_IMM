@@ -61,20 +61,5 @@ class CaptureRegionView(context: Context) : View(context) {
         return true
     }
     override fun performClick(): Boolean { super.performClick(); return true }
-    fun crop(key: String): Bitmap {
-        val image = requireNotNull(bitmap)
-        val r = requireNotNull(regions[key])
-        val left = (r.left*image.width).toInt().coerceIn(0,image.width-1)
-        val top = (r.top*image.height).toInt().coerceIn(0,image.height-1)
-        val w = ((r.right-r.left)*image.width).toInt().coerceIn(1,image.width-left)
-        val h = ((r.bottom-r.top)*image.height).toInt().coerceIn(1,image.height-top)
-        val cropped = Bitmap.createBitmap(image,left,top,w,h)
-        val scale = (80f/h).coerceIn(1f,8f)
-        val scaled=Bitmap.createScaledBitmap(cropped, (w*scale).toInt(), (h*scale).toInt(), true)
-        // The caller owns/recycles the ROI, even if Android reuses the original bitmap.
-        val result=if(scaled===image) checkNotNull(image.copy(Bitmap.Config.ARGB_8888,false)) else scaled
-        if(cropped!==image && cropped!==result) cropped.recycle()
-        return result
-    }
 }
 

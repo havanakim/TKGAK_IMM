@@ -243,8 +243,7 @@ class MonoTableOcr(
             // The check exists to turn misread 8/9 back into 0. On small photos it can instead invent
             // 8s (030.0 -> 830.0, 53 -> 853.0); a "correction" with more 8/9 than the reading is refused.
             val zeroCheck = timed("0 검사") { CaptureNumberCorrection.correct(
-                source, pl, pt, pr, pb, glyphs.joinToString("") { it.text },
-                context, Cp14TableReader.MACHINE
+                source, pl, pt, pr, pb, glyphs.joinToString("") { it.text }
             ) }?.takeIf { fixed -> fixed.count { it in "89" } <= rawText.count { it in "89" } }
             // A decimal digit OCR gave as a letter ("152. E") was probed as 8: kept only when the pixels turn exactly
             // that digit into a 0 and change nothing else (53.8 → 53.0, never 953.0).
@@ -326,9 +325,7 @@ class MonoTableOcr(
             top,
             right,
             bottom,
-            probe,
-            context,
-            Cp14TableReader.MACHINE
+            probe
         )
             ?: return null
         if (verified.length != probe.length) return null
@@ -404,10 +401,23 @@ class MonoTableOcr(
         // ML Kit and OpenCV work off the caller thread; candidate bookkeeping still resumes on the
         // caller's dispatcher, so a few cells can be in flight at once without racing the maps.
         val gate = Semaphore(3)
-        coroutineScope {
-            cells.map { anchor ->
-                async { gate.withPermit { if (alive()) readCell(anchor, latin) } }
-            }.awaitAll()
+        // Each cell's pixel checks start now on a few worker threads, in reading order; a cell whose crop moved
+        // meanwhile (a header found by an earlier cell) is checked at its turn instead.
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(
+            (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 4)
+        )
+        try {
+            for (anchor in cells) {
+                val (x, y, w, h) = cellBounds(anchor) ?: continue
+                ahead["${anchor.text}:$x,$y,$w,$h"] = workers.submit<CellPixels> { cellPixels(anchor.text, x, y, w, h) }
+            }
+            coroutineScope {
+                cells.map { anchor ->
+                    async { gate.withPermit { if (alive()) readCell(anchor, latin) } }
+                }.awaitAll()
+            }
+        } finally {
+            workers.shutdownNow(); ahead.clear()
         }
         lap("칸별 확대 ${cells.size}칸")
         if (alive() && page == Cp14TableReader.METERING && Cp14TableReader.SUCK_BACK in active) readSuckBack(latin)
@@ -571,13 +581,11 @@ class MonoTableOcr(
      * reading a local vote ("커서 칸 …"). Returns false for an ordinary cell, which is left to the usual passes.
      * [x], [y] are the crop's pixel position in [image].
      */
-    private suspend fun readCursorCell(key: String, source: Bitmap, x: Int, y: Int, latin: TextRecognizer): Boolean {
-        val pixels = IntArray(source.width * source.height)
-        source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
-        val margin = 4
-        val box = CursorCell.box(source.width, source.height, pixels) ?: return false
+    private suspend fun readCursorCell(key: String, pixels: CellPixels, x: Int, y: Int, latin: TextRecognizer): Boolean {
+        val margin = CURSOR_MARGIN
+        val box = pixels.cursorBox ?: return false
         cursorCells.add(key)
-        val (w, h, normalized) = CursorCell.normalize(source.width, source.height, pixels, margin) ?: return false
+        val (w, h, normalized) = pixels.cursorShape ?: return false
         if (w * 3 < 32 || h * 3 < 32) return false
         val cell = Bitmap.createBitmap(normalized, w, h, Bitmap.Config.ARGB_8888)
         val enlarged = Bitmap.createScaledBitmap(cell, w * 3, h * 3, true)
@@ -723,7 +731,43 @@ class MonoTableOcr(
         }
     }
 
-    private suspend fun readCell(anchor: Cp14TableReader.Word, latin: TextRecognizer) {
+    /** The pixel checks [readCell] makes on a cell crop: its zero check and, for the HMI cursor, its box. */
+    class CellPixels(val zero: Boolean, val cursorBox: IntArray?, val cursorShape: Triple<Int, Int, IntArray>?, val ms: Long = 0)
+
+    /**
+     * Cell checks started ahead on worker threads, by cell and crop. They are pixel work only, so the cells are
+     * checked in parallel; [readCell] still takes each result at its own turn (waiting, not suspending), so the
+     * cells are read in exactly the order they were before.
+     */
+    private val ahead = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<CellPixels>>()
+
+    private fun cellPixels(key: String, x: Int, y: Int, w: Int, h: Int): CellPixels {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val source = Bitmap.createBitmap(image, x, y, w, h)
+        try {
+            // HP and IP values are always three digits (000, 038): a partial match on fewer glyphs is no zero.
+            val zero = CaptureNumberCorrection.verifiedZero(source, if (key.startsWith("HP") || key.startsWith("IP")) 3 else null)
+            val pixels = IntArray(w * h)
+            source.getPixels(pixels, 0, w, 0, 0, w, h)
+            val box = CursorCell.box(w, h, pixels)
+            val shape = box?.let { CursorCell.normalize(w, h, pixels, CURSOR_MARGIN) }
+            return CellPixels(zero, box, shape, android.os.SystemClock.elapsedRealtime() - started)
+        } finally {
+            source.recycle()
+        }
+    }
+
+    private fun pixelsFor(key: String, x: Int, y: Int, w: Int, h: Int): CellPixels {
+        val started = ahead.remove("$key:$x,$y,$w,$h") ?: return cellPixels(key, x, y, w, h)
+        return try {
+            started.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    /** The crop (x, y, w, h in [image] pixels) that [readCell] reads for [anchor]; null when there is none. */
+    private fun cellBounds(anchor: Cp14TableReader.Word): IntArray? {
         val family = { key: String -> if (key == "S0") "IF" else Cp14TableReader.prefix(key) }
         val peers =
             anchors.values.filter { family(it.text) == family(anchor.text) }.sortedBy { it.x }
@@ -766,13 +810,20 @@ class MonoTableOcr(
             anchor.bottom + anchor.height * 2.2f,
             Cp14TableReader.nextRowTop(anchor, anchors.values) ?: 1f
         )
-        if (r <= l || b <= t) return
+        if (r <= l || b <= t) return null
         val x = (l * image.width).toInt()
         val y = (t * image.height).toInt()
         val w = ((r - l) * image.width).toInt().coerceAtMost(image.width - x)
         val h = ((b - t) * image.height).toInt().coerceAtMost(image.height - y)
         // ML Kit refuses images under 32px on a side; such a sliver is no cell worth reading.
-        if (w < 2 || h < 2 || w * 3 < 32 || h * 3 < 32) return
+        if (w < 2 || h < 2 || w * 3 < 32 || h * 3 < 32) return null
+        return intArrayOf(x, y, w, h)
+    }
+
+    private suspend fun readCell(anchor: Cp14TableReader.Word, latin: TextRecognizer) {
+        val (x, y, w, h) = cellBounds(anchor) ?: return
+        val pixels = timed("칸 픽셀 검사") { pixelsFor(anchor.text, x, y, w, h) }
+        log.append("[칸 픽셀] ${anchor.text} ${w}x$h 검사 ${pixels.ms}ms\n")
         val source = Bitmap.createBitmap(image, x, y, w, h)
         val enlarged = Bitmap.createScaledBitmap(source, w * 3, h * 3, true)
         try {
@@ -783,11 +834,7 @@ class MonoTableOcr(
             if ((anchor.text.startsWith("HP") || candidates[anchor.text].isNullOrEmpty() || suspect(
                     anchor.text
                 )) &&
-                CaptureNumberCorrection.verifiedZero(
-                    source,
-                    // HP and IP values are always three digits (000, 038): a partial match on fewer glyphs is no zero.
-                    if (anchor.text.startsWith("HP") || anchor.text.startsWith("IP")) 3 else null
-                )
+                pixels.zero
             ) {
                 val word = Cp14TableReader.Word("0", roi.left, roi.top, roi.right, roi.bottom)
                 candidates.getOrPut(anchor.text) { linkedMapOf() }["0"] =
@@ -801,9 +848,9 @@ class MonoTableOcr(
             }
             // The field under the HMI cursor is drawn inverted (dark digits on a lit box, e.g. IHT 030.0). The
             // ordinary passes read it as 30.8/38.8, so it is read only from its box cut out and inverted.
-            if (readCursorCell(anchor.text, source, x, y, latin)) return
+            if (timed("커서 칸") { readCursorCell(anchor.text, pixels, x, y, latin) }) return
             accept(
-                LcdOcrPipeline.recognize(latin, enlarged),
+                timed("ML Kit") { LcdOcrPipeline.recognize(latin, enlarged) },
                 enlarged.width,
                 enlarged.height,
                 roi,
@@ -815,7 +862,7 @@ class MonoTableOcr(
             if (settled != null && (localVotes[anchor.text]?.get(settled) ?: 0) >= 1 &&
                 (candidates[anchor.text]?.get(settled)?.second ?: 0) >= 2
             ) return
-            LcdOcrPipeline.run(
+            timed("칸 LCD 2회") { LcdOcrPipeline.run(
                 source, latin, selected = true, modes = 2,
                 accept = { text, cw, ch, local, pass ->
                     val mapped = RectF(
@@ -824,7 +871,7 @@ class MonoTableOcr(
                     )
                     if (pass == "CLAHE" || pass == "Otsu") accept(text, cw, ch, mapped, "칸별 $pass")
                 },
-                notice = {})
+                notice = {}) }
         } finally {
             enlarged.recycle(); source.recycle()
         }
@@ -949,6 +996,7 @@ class MonoTableOcr(
     }
 
     companion object {
+        private const val CURSOR_MARGIN = 4
         fun contrast(image: Bitmap): Bitmap {
             val out = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             val gray = ColorMatrix().apply { setSaturation(0f) }

@@ -23,6 +23,7 @@ import java.io.File
  */
 object MonoTiming {
     var cells = false
+    var photoFilter: String? = null
     private var checks = 0
     private val mismatches = mutableListOf<String>()
     /**
@@ -68,9 +69,9 @@ object MonoTiming {
                 if (clean !== crop) clean.recycle()
             }
             mark = SystemClock.elapsedRealtime()
-            // Inside the zero check, for the cells where it is slowest.
+            // Inside the zero check, cell by cell.
             val inside = JSONObject()
-            if (anchor.text in setOf("S0", "IF1", "IF3", "HT5")) {
+            run {
                 val clean = CaptureNumberCorrection.trimLcdNumber(crop); inside.put("trim", lap())
                 val px = IntArray(clean.width * clean.height); clean.getPixels(px, 0, clean.width, 0, 0, clean.width, clean.height)
                 inside.put("size", "${clean.width}x${clean.height}")
@@ -138,13 +139,52 @@ object MonoTiming {
         }
     }
 
+    /**
+     * The photo loading of the capture screens (decode, rotate, then JPEG at 90 shrunk by .85 until under the
+     * limit: 1.5MB for color, 6MB for mono) on the kept original photos, step by step.
+     */
+    fun load(instrumentation: Instrumentation, target: Context) {
+        val out = JSONArray()
+        try {
+            val originals = File(target.filesDir, "hmi-originals").walkTopDown().filter { it.isFile && it.name.endsWith(".image") }.take(4).toList()
+            for (file in originals) for ((limit, maxSide) in listOf(1_500_000 to 3200, 6_000_000 to 4200)) {
+                var mark = SystemClock.elapsedRealtime()
+                fun lap(): Long { val now = SystemClock.elapsedRealtime(); return (now - mark).also { mark = now } }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+                val decoded = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })!!
+                val decode = lap()
+                val rotation = androidx.exifinterface.media.ExifInterface(file.path).rotationDegrees
+                val image = android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height,
+                    android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }, true)
+                val rotate = lap()
+                var current = image; var rounds = 0; var bytes: ByteArray
+                do {
+                    bytes = java.io.ByteArrayOutputStream().use { o -> current.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o); o.toByteArray() }
+                    rounds++
+                    if (bytes.size > limit) current = android.graphics.Bitmap.createScaledBitmap(current,
+                        (current.width * .85f).toInt().coerceAtLeast(1), (current.height * .85f).toInt().coerceAtLeast(1), true)
+                } while (bytes.size > limit)
+                val compress = lap()
+                out.put(JSONObject().put("file", file.parentFile!!.name.take(8)).put("limit", limit).put("size", "${bounds.outWidth}x${bounds.outHeight}")
+                    .put("rotation", rotation).put("decodeMs", decode).put("rotateMs", rotate).put("compressMs", compress).put("rounds", rounds).put("bytes", bytes.size))
+                File(target.filesDir, "mono-timing.json").writeText(out.toString(1))
+            }
+            instrumentation.finish(Activity.RESULT_OK, Bundle())
+        } catch (e: Throwable) {
+            instrumentation.finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", e.stackTraceToString()) })
+        }
+    }
+
     fun run(instrumentation: Instrumentation, target: Context, limit: Int, skip: Set<String>) {
         val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val korean = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
         val report = JSONArray()
         try {
             val photos = File(target.filesDir, "cp14").listFiles { f -> f.isFile && f.name.endsWith(".jpg") }
-                .orEmpty().sortedByDescending { it.lastModified() }.take(limit)
+                .orEmpty().sortedByDescending { it.lastModified() }.filter { f -> photoFilter == null || f.name.contains(photoFilter!!) }.take(limit)
             runBlocking {
                 for (file in photos) {
                     val decodeStart = SystemClock.elapsedRealtime()
@@ -163,7 +203,7 @@ object MonoTiming {
                             .put("runMs", decideStart - runStart).put("decideMs", SystemClock.elapsedRealtime() - decideStart)
                             .put("filled", decided)
                             .put("values", if (ocr.wrongPage) JSONObject() else JSONObject(ocr.decideAll().mapValues { (_, d) -> d.value ?: ("?" + d.cell.value) }))
-                            .put("laps", JSONArray(ocr.log.lines().filter { it.startsWith("[시간") }))
+                            .put("laps", JSONArray(ocr.log.lines().filter { it.startsWith("[시간") || it.startsWith("[칸 픽셀]") }))
                             .put("cells", if (ocr.wrongPage || !cells) JSONArray() else cellParts(image, ocr, latin)))
                         val other = ocr.suggestedPage
                         if (!ocr.wrongPage || other == null || other == page) break

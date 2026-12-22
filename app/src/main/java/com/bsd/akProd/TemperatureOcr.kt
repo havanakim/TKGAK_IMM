@@ -45,8 +45,7 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
                 val raw = if (color) ColorTemperatureReader.digits(w.text) else OcrNumericGlyphs.canonical(w.text)
                 // Mono only: the source-pixel zero check of the table reader. The slashed 0 of this font is read as 8
                 // (190 read 198), a real 8 (185) keeps its stacked holes. A "fix" adding 8/9s is refused.
-                val fixed = if (color) null else CaptureNumberCorrection.correct(image, w.left, w.top, w.right, w.bottom, w.text, null,
-                    Cp14TableReader.MACHINE)?.takeIf { f -> f.count { it in "89" } <= raw.count { it in "89" } }
+                val fixed = if (color) null else CaptureNumberCorrection.correct(image, w.left, w.top, w.right, w.bottom, w.text)?.takeIf { f -> f.count { it in "89" } <= raw.count { it in "89" } }
                 if (fixed != null) log.append("[온도 0 보정] $key $raw -> $fixed\n")
                 Cp14TableReader.number(fixed ?: raw)?.let { key to it }
             }.toMap()
@@ -104,7 +103,7 @@ class TemperatureOcr(private val image: Bitmap, private val color: Boolean = fal
      * as 8 (190 as 198). A "fix" adding 8/9s is refused.
      */
     private fun monoZero(key: String, box: Cp14TableReader.Word, reading: String): String {
-        val fixed = CaptureNumberCorrection.correct(image, box.left, box.top, box.right, box.bottom, reading, null, Cp14TableReader.MACHINE)
+        val fixed = CaptureNumberCorrection.correct(image, box.left, box.top, box.right, box.bottom, reading)
             ?.takeIf { f -> f.count { it in "89" } <= reading.count { it in "89" } }
             ?.let { Cp14TableReader.number(OcrNumericGlyphs.canonical(it)) }
         if (fixed != null && fixed != reading) log.append("[온도 칸 0 보정] $key $reading -> $fixed\n")

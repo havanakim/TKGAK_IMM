@@ -50,7 +50,6 @@ open class Cp3Activity : AppCompatActivity() {
     private lateinit var preview: CaptureRegionView
     private lateinit var status: TextView
     private lateinit var saveStatus: TextView
-    private lateinit var confirmed: CheckBox
     private lateinit var registrationLayout: CaptureRegistrationLayout
     private lateinit var photoSelector: Spinner
     private lateinit var machine: MachineNoPicker
@@ -142,39 +141,10 @@ open class Cp3Activity : AppCompatActivity() {
         }
         preview = CaptureRegionView(this).apply {
             regions.clear(); contentDescription = "CP3 등록 사진과 인식한 수치 위치"
-            onRegionChanged = { confirmed.isChecked = false }
         }
         registrationLayout.addPreview(preview)
-        editing.add(preview)
-        val chooser = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@Cp3Activity,
-                android.R.layout.simple_spinner_dropdown_item,
-                selectableLabels().values.toList()
-            )
-        }
-        body.addView(chooser)
-        chooser.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: AdapterView<*>?,
-                view: android.view.View?,
-                position: Int,
-                id: Long
-            ) {
-                preview.selectedKey = selectableLabels().keys.elementAt(position)
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        label("영역이 어긋나면 항목 선택 → 사진에서 숫자 부분을 드래그 → 선택 항목 다시 읽기")
-        actionRow("선택 항목만 다시 읽기" to { if (canEdit()) readSelected() },
-            "0 인식 보정 학습" to { if (canEdit()) learnZeroFont() },
-            "0 보정 학습 초기화" to {
-                if (canEdit()) {
-                    CaptureNumberCorrection.clear(this, Cp3TableReader.MACHINE)
-                    message("0 글꼴 학습을 초기화했습니다.")
-                }
-            })
+        // The photo only shows where values were read; no area is dragged on it.
+        preview.isEnabled = false
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
         Cp3TableReader.groupsFor(recordPage).forEach { stage ->
             val grid = registrationLayout.fieldGrid(Cp3TableReader.stageName(stage))
@@ -207,7 +177,6 @@ open class Cp3Activity : AppCompatActivity() {
                             before: Int,
                             count: Int
                         ) {
-                            if (!restoring && ::confirmed.isInitialized) confirmed.isChecked = false
                         }
 
                         override fun afterTextChanged(s: Editable?) = markInput(key)
@@ -224,7 +193,6 @@ open class Cp3Activity : AppCompatActivity() {
                             }
                             input.isEnabled = !checked && !pending && !saved && !busy
                             markInput(key)
-                            if (::confirmed.isInitialized && !restoring) confirmed.isChecked = false
                         }
                     }
                 }
@@ -233,12 +201,19 @@ open class Cp3Activity : AppCompatActivity() {
         registrationLayout.compactTitles()
         // The keyboard's 다음 goes to the next cell beside it, in screen order.
         FieldGrid.chainNext(fields.values.toList())
-        confirmed = CheckBox(this).apply { id = 23000; text = "입력값을 확인했으며 빈 항목은 null로 등록합니다." }
-        body.addView(confirmed); editing.add(confirmed)
         // Bottom buttons side by side: 일지에 반영 on the left, 닫기 on the right. A new capture starts by closing
         // this screen and opening it again.
         actionRow("일지에 반영" to { save() }, "닫기" to { finish() })
         saveStatus = label("서버에는 수치만 등록합니다. 000·000.0은 숫자 0이며, 빈 항목은 null로 등록합니다.")
+        // Both text models load now, while the camera is being opened, instead of on the first photo.
+        lifecycleScope.launch {
+            val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            try {
+                runCatching { LcdOcrPipeline.recognize(korean, blank) }; runCatching { LcdOcrPipeline.recognize(latin, blank) }
+            } finally {
+                blank.recycle()
+            }
+        }
         requestId = state?.getString("requestId") ?: requestId
         capturedAt = state?.getString("capturedAt").orEmpty()
         pending = state?.getBoolean("pending") ?: false
@@ -405,7 +380,6 @@ open class Cp3Activity : AppCompatActivity() {
                 val photo = Photo(file, loaded)
                 photos.add(photo)
                 if (capturedAt.isBlank()) capturedAt = loaded
-                confirmed.isChecked = false
                 updatePhotoSelector()
                 preview.bitmap = image
                 readTable(image, photo)
@@ -483,9 +457,7 @@ open class Cp3Activity : AppCompatActivity() {
                     glyphs.minOf { it.top },
                     glyphs.maxOf { it.right },
                     glyphs.maxOf { it.bottom },
-                    glyphs.joinToString("") { it.text },
-                    this@Cp3Activity,
-                    Cp3TableReader.MACHINE
+                    glyphs.joinToString("") { it.text }
                 )
                 val cell = if (corrected != null) {
                     zeroCorrected.add(key)
@@ -614,110 +586,6 @@ open class Cp3Activity : AppCompatActivity() {
             }
     }
 
-    private fun readSelected() {
-        val key = preview.selectedKey
-        if (key !in activeLabels() || preview.regions[key] == null) {
-            message("선택 항목의 숫자 영역을 사진에서 드래그하세요."); return
-        }
-        val crop = preview.crop(key)
-        setBusy(true); confirmed.isChecked = false
-        lifecycleScope.launch {
-            val options = linkedSetOf<String>()
-            val notices = linkedSetOf<String>()
-            var review = false
-            fun acceptNumber(result: Text) {
-                val corrected = CaptureNumberCorrection.correct(
-                    crop,
-                    0f,
-                    0f,
-                    1f,
-                    1f,
-                    result.text,
-                    this@Cp3Activity,
-                    Cp3TableReader.MACHINE
-                )
-                val value = Cp3TableReader.number(corrected ?: result.text) ?: return
-                review = review || corrected != null ||
-                        CaptureNumberCorrection.needsSegmentReview(
-                            crop,
-                            0f,
-                            0f,
-                            1f,
-                            1f,
-                            corrected ?: result.text
-                        )
-                options.add(value)
-            }
-            try {
-                try {
-                    acceptNumber(LcdOcrPipeline.recognize(latin, crop))
-                } catch (e: Exception) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    notices.add("원본 숫자 인식 실패")
-                }
-                LcdOcrPipeline.run(
-                    crop,
-                    latin,
-                    selected = true,
-                    accept = { text, _, _, _, _ -> acceptNumber(text) },
-                    notice = { notices.add(it) })
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (!isDestroyed) {
-                    if (options.size == 1) {
-                        absent[key]?.isChecked = false
-                        fields[key]?.setText(Cp3TableReader.shown(key, options.single()))
-                        fields[key]?.error = if (review) "0/8/9 형태를 사진과 확인하세요."
-                        else if (notices.isNotEmpty()) "일부 인식 경로가 실패했습니다. 값을 확인하세요." else null
-                    } else fields[key]?.error = if (options.isEmpty())
-                        "숫자를 확정하지 못했습니다. 영역을 조정하거나 직접 입력하세요."
-                    else "인식 후보 충돌: " + options.joinToString(" / ") + ". 직접 확인하세요."
-                }
-            } finally {
-                crop.recycle()
-                if (!isDestroyed) setBusy(false)
-            }
-        }
-    }
-
-    private fun learnZeroFont() {
-        val key = preview.selectedKey
-        if (key !in activeLabels() || preview.regions[key] == null || photoSelector.selectedItemPosition !in photos.indices) {
-            message("0이 포함된 항목을 선택하고 사진에서 숫자 전체만 드래그하세요.")
-            return
-        }
-        val answer = EditText(this).apply {
-            isSingleLine = true
-            inputType =
-                android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "예: 010.0 / 050.0 / 000.0"
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0)
-            addView(TextView(this@Cp3Activity).apply {
-                text =
-                    "선택 영역: " + activeLabels()[key] + "\n사진의 숫자를 앞자리 0과 소수점까지 그대로 입력하세요. 810.0으로 인식돼도 실제 표시가 010.0이면 010.0을 입력합니다."
-            })
-            addView(answer)
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("이 모니터의 0 글꼴 학습").setView(box)
-            .setPositiveButton("학습 후 다시 읽기") { _, _ ->
-                val expected = answer.text.toString().trim()
-                val crop = preview.crop(key)
-                try {
-                    val count =
-                        CaptureNumberCorrection.learn(crop, expected, this, Cp3TableReader.MACHINE)
-                    val image = preview.bitmap ?: error("사진을 다시 선택하세요.")
-                    confirmed.isChecked = false; setBusy(true)
-                    message("0 글꼴 " + count + "개 학습. 같은 사진을 다시 읽습니다.")
-                    readTable(image, photos[photoSelector.selectedItemPosition])
-                } catch (e: Exception) {
-                    message(e.message ?: "학습할 숫자 영역을 다시 선택하세요."); setBusy(false)
-                } finally {
-                    crop.recycle()
-                }
-            }.setNegativeButton("취소", null).show()
-    }
-
     private fun save() {
         if (busy) return
         if (saved) {
@@ -730,7 +598,6 @@ open class Cp3Activity : AppCompatActivity() {
             require(user.isNotBlank()) { "다시 로그인하세요." }
             require(machine.value != null) { "사출기 호기를 선택하세요." }
             require(round.value != null) { "차수를 선택하세요." }
-            require(confirmed.isChecked) { "입력값 확인에 체크하세요." }
             Cp3TableReader.validate(values, absentKeys,recordPage)
         } catch (e: Exception) {
             saveStatus.text = e.message ?: "입력값을 확인하세요."
@@ -873,7 +740,7 @@ open class Cp3Activity : AppCompatActivity() {
         absent.values.forEach { it.isChecked = false }
         photos.clear(); pending = false; saved = false; capturedAt = ""; cameraUri =
             null; requestId = UUID.randomUUID().toString()
-        confirmed.isChecked = false; preview.bitmap =
+        preview.bitmap =
             null; preview.regions.clear(); updatePhotoSelector()
         status.text = "새 사진을 추가하세요."; restoring = false; setBusy(false)
     }

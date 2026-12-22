@@ -91,15 +91,26 @@ internal object DigitGlyphSegmentation {
         }
         cuts.add(right)
         if (cuts.size < characters.size + 1) return null
-        fun box(a: Int, b: Int): Box? {
-            val columns = (a until b).filter { count[it] > 0 }
-            if (columns.isEmpty()) return null
-            return Box(
-                columns.first(),
-                columns.minOf { top[it] },
-                columns.last() + 1,
-                columns.maxOf { bottom[it] })
+        // The box of the inked columns between two cuts. The search below asks for every pair of cuts once per
+        // character; on a wide crop (a thousand columns, a hundred cuts) rebuilding each took seconds, so each
+        // pair's box is built once, growing from its start cut.
+        val spans = Array(cuts.size) { start ->
+            val row = arrayOfNulls<Box>(cuts.size)
+            var first = -1; var last = -1; var minTop = Int.MAX_VALUE; var maxBottom = Int.MIN_VALUE
+            var column = cuts[start]
+            for (end in start + 1 until cuts.size) {
+                while (column < cuts[end]) {
+                    if (count[column] > 0) {
+                        if (first < 0) first = column
+                        last = column; minTop = minOf(minTop, top[column]); maxBottom = maxOf(maxBottom, bottom[column])
+                    }
+                    column++
+                }
+                if (first >= 0) row[end] = Box(first, minTop, last + 1, maxBottom)
+            }
+            row
         }
+        fun box(start: Int, end: Int): Box? = spans[start][end]
 
         val scores =
             Array(characters.size + 1) { DoubleArray(cuts.size) { Double.POSITIVE_INFINITY } }
@@ -107,7 +118,7 @@ internal object DigitGlyphSegmentation {
         scores[0][0] = 0.0
         for (n in 1..characters.size) for (end in 1 until cuts.size) for (start in 0 until end) {
             if (!scores[n - 1][start].isFinite()) continue
-            val b = box(cuts[start], cuts[end]) ?: continue
+            val b = box(start, end) ?: continue
             val h = b.bottom - b.top;
             val ratio = (b.right - b.left).toDouble() / h
             val narrow = characters[n - 1] == '1'
@@ -126,7 +137,7 @@ internal object DigitGlyphSegmentation {
         for (n in characters.size downTo 1) {
             val start = parents[n][end]
             if (start < 0) return null
-            boxes.add(box(cuts[start], cuts[end]) ?: return null); end = start
+            boxes.add(box(start, end) ?: return null); end = start
         }
         return boxes.reversed()
     }

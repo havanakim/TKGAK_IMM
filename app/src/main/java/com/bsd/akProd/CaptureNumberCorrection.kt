@@ -1,7 +1,6 @@
 package com.bsd.akProd
 
 import android.graphics.Bitmap
-import android.content.Context
 
 /** Operates on the source glyph pixels; never replace every textual 8/9 with zero. */
 object CaptureNumberCorrection {
@@ -39,8 +38,7 @@ object CaptureNumberCorrection {
             }
         } finally { if(clean!==crop) clean.recycle() }
     }
-    fun correct(image: Bitmap,left: Float,top: Float,right: Float,bottom: Float,raw: String,
-                context: Context?=null,fontKey: String=""): String? {
+    fun correct(image: Bitmap,left: Float,top: Float,right: Float,bottom: Float,raw: String): String? {
         val numeric=OcrNumericGlyphs.canonical(raw)
         if(numeric.none { it=='0' || it=='8' || it=='9' }) return null
         val margin=maxOf(2,((bottom-top)*image.height*.12f).toInt())
@@ -51,9 +49,7 @@ object CaptureNumberCorrection {
         val w=endX-x; val h=endY-y
         val pixels=IntArray(w*h)
         image.getPixels(pixels,0,w,x,y,w,h)
-        val learned=if(context==null) emptyList() else context.getSharedPreferences("capture_zero_fonts_v1",Context.MODE_PRIVATE)
-            .getStringSet(fontKey,emptySet()).orEmpty().map { ZeroFontTemplates.Glyph(it) }
-        val result=DigitNumberCorrection.analyzeStable(w,h,pixels,numeric,learned)
+        val result=DigitNumberCorrection.analyzeStable(w,h,pixels,numeric)
         recent.set(Recent(java.lang.ref.WeakReference(image),"$x,$y,$w,$h,$numeric",result))
         return result.text.takeIf { it!=numeric }
     }
@@ -71,17 +67,5 @@ object CaptureNumberCorrection {
         val pixels=IntArray(w*h)
         image.getPixels(pixels,0,w,x,y,w,h)
         return DigitNumberCorrection.analyzeStable(w,h,pixels,numeric).uncertainPositions.isNotEmpty()
-    }
-    fun learn(crop: Bitmap,expected: String,context: Context,fontKey: String): Int {
-        val pixels=IntArray(crop.width*crop.height)
-        crop.getPixels(pixels,0,crop.width,0,0,crop.width,crop.height)
-        val samples=ZeroFontTemplates.learn(crop.width,crop.height,pixels,expected)
-        val preferences=context.getSharedPreferences("capture_zero_fonts_v1",Context.MODE_PRIVATE)
-        val merged=(preferences.getStringSet(fontKey,emptySet()).orEmpty().toList()+samples.map { it.bits }).distinct().takeLast(18).toSet()
-        check(preferences.edit().putStringSet(fontKey,merged).commit()) { "0 글꼴 학습 정보를 저장하지 못했습니다." }
-        return merged.size
-    }
-    fun clear(context: Context,fontKey: String) {
-        context.getSharedPreferences("capture_zero_fonts_v1",Context.MODE_PRIVATE).edit().remove(fontKey).apply()
     }
 }
