@@ -16,8 +16,10 @@ object DBHelper {
             else -> ""
         }
         if (directCapture) CaptureDbLog.write("connection prepareSQL=2(sp_executesql) packetSize=512")
+        // Through the on-tablet relay that keeps every packet small (a network that drops large packets: 12/22).
+        val port = SmallPacketTunnel.localPort(BuildConfig.DB_IP, BuildConfig.DB_PORT.toInt())
         return DriverManager.getConnection(
-            "jdbc:jtds:sqlserver://${BuildConfig.DB_IP}:${BuildConfig.DB_PORT}/$database;loginTimeout=10;socketTimeout=30$options",
+            "jdbc:jtds:sqlserver://127.0.0.1:$port/$database;loginTimeout=10;socketTimeout=30$options",
             BuildConfig.DB_USER, BuildConfig.DB_PASSWORD
         )
     }
