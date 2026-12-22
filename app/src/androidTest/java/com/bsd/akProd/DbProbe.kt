@@ -15,6 +15,7 @@ import java.sql.Connection
  */
 object DbProbe {
     var sendSizes: List<Int>? = null
+    var items = false
     fun run(test: Instrumentation, target: Context) {
         val out = File(target.filesDir, "db-probe.txt").apply { writeText("") }
         fun line(text: String) = out.appendText(text + "\n")
@@ -29,6 +30,13 @@ object DbProbe {
         }
         val sizes = listOf(1_000, 10_000, 100_000, 1_000_000)
         try {
+            if (items) {
+                step("품목 목록 (JournalItemCatalog.load)") { JournalItemCatalog.load(target.assets).size }
+                step("품목 목록 다시") { JournalItemCatalog.load(target.assets).size }
+                line("DONE")
+                test.finish(Activity.RESULT_OK, Bundle().apply { putString("stream", out.readText()) })
+                return
+            }
             for (direct in if (sendSizes != null) listOf(false) else listOf(false, true)) {
                 line("== ${if (direct) "packetSize=512 (사진 업로드 설정)" else "기본 설정 (일지 업로드)"}")
                 var c: Connection? = step("connect") { DBHelper.openConnection(directCapture = direct) }
