@@ -20,8 +20,8 @@ import java.util.concurrent.locks.ReentrantLock
  * Uploads journals saved on this tablet ([InjectionJournalStore] pending rows) to [JournalServer].
  *
  * Right after a save the upload is tried at once. When the network is slow (weak link, slow DB round trip or a slow
- * row) it stops and the tablet switches to batch mode for an hour: what is left is uploaded together by
- * [JournalUploadWorker] every hour while a network is connected, so nobody waits on a save. The hourly run sends
+ * row) it stops and the tablet switches to batch mode for 15 minutes: what is left is uploaded together by
+ * [JournalUploadWorker] every 15 minutes while a network is connected, so nobody waits on a save. Each batch run sends
  * everything pending and ends batch mode when the network has become fast again.
  */
 internal object JournalSync {
@@ -35,14 +35,14 @@ internal object JournalSync {
     private const val SLOW_ROUND_TRIP_MS = 2000L
     private const val SLOW_ROW_MS = 4000L
     private const val INTERACTIVE_BUDGET_MS = 15000L
-    private const val BATCH_HOLD_MS = 60 * 60 * 1000L
+    private const val BATCH_HOLD_MS = 15 * 60 * 1000L
 
     data class Report(
         val sent: Int, val left: Int, val slow: Boolean = false,
         val missingTable: Boolean = false, val busy: Boolean = false, val error: String? = null
     )
 
-    /** True while the tablet uploads by the hour (the network was found slow in the last hour). */
+    /** True while the tablet uploads in batch (the network was found slow in the last 15 minutes). */
     fun batchMode(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(BATCH_UNTIL, 0) > System.currentTimeMillis()
 
@@ -58,17 +58,17 @@ internal object JournalSync {
         return caps.linkDownstreamBandwidthKbps.takeIf { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
     }
 
-    /** Starts the hourly batch upload (kept across restarts; runs only with a network). */
+    /** Starts the 15-minute batch upload (kept across restarts; runs only with a network). UPDATE moves a tablet still on the old hourly schedule to this one. */
     fun schedule(context: Context) {
-        val request = PeriodicWorkRequestBuilder<JournalUploadWorker>(1, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<JournalUploadWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     /**
      * Uploads pending journals; blocking, call off the main thread. [interactive] (right after a save or on the
-     * 조회 screen) skips the upload in batch mode and stops as soon as the network proves slow; the hourly batch
+     * 조회 screen) skips the upload in batch mode and stops as soon as the network proves slow; the 15-minute batch
      * sends everything.
      */
     fun push(context: Context, interactive: Boolean): Report {
@@ -115,7 +115,7 @@ internal object JournalSync {
     }
 }
 
-/** The hourly batch upload of [JournalSync]. */
+/** The 15-minute batch upload of [JournalSync]. */
 class JournalUploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val report = JournalSync.push(applicationContext, interactive = false)

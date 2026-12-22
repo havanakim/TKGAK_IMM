@@ -626,7 +626,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 status.text = listOf(
                     message,
                     if (fromServer) "" else "서버에 연결하지 못해 이 태블릿에 저장한 본인 일지만 표시합니다.",
-                    if (waiting > 0) "서버 등록 대기 ${waiting}건${if (JournalSync.batchMode(applicationContext)) " · 네트워크가 느려 1시간마다 일괄 업로드합니다" else ""}." else ""
+                    if (waiting > 0) "서버 등록 대기 ${waiting}건${if (JournalSync.batchMode(applicationContext)) " · 네트워크가 느려 15분마다 일괄 업로드합니다" else ""}." else ""
                 ).filter(String::isNotBlank).joinToString("\n")
                 if (waiting > 0) compactButton("대기 ${waiting}건 지금 서버 등록", nav) { uploadNow(selected) }
                 val sheet = JournalEntrySheet(this@CpvcJournalActivity, listHost)
@@ -705,7 +705,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val current =
                     selected?.let { chosen -> rows.firstOrNull { sameJournal(it, chosen) } ?: chosen }
                 if (current != null) showDetail(detailHost, current)
-                // Saves waiting for the server go up now unless the network was slow (then the hourly batch does it).
+                // Saves waiting for the server go up now unless the network was slow (then the 15-minute batch does it).
                 if (waiting > 0 && !JournalSync.batchMode(applicationContext)) {
                     val report = withContext(Dispatchers.IO) { JournalSync.push(applicationContext, interactive = true) }
                     if (report.sent > 0) list(listOf(message, syncNote(report)).filter(String::isNotBlank).joinToString("\n"), selected)
@@ -747,8 +747,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         report.missingTable -> "서버 공정일지 테이블이 없어 이 태블릿에 보관합니다(대기 ${report.left}건)."
         report.busy -> "서버 등록 중입니다."
         report.left == 0 && report.sent > 0 -> "서버 등록을 마쳤습니다(${report.sent}건)."
-        report.slow -> "네트워크가 느려 1시간마다 일괄 업로드합니다(대기 ${report.left}건)."
-        report.error != null -> "서버 등록에 실패했습니다. 1시간마다 다시 올립니다(대기 ${report.left}건)."
+        report.slow -> "네트워크가 느려 15분마다 일괄 업로드합니다(대기 ${report.left}건)."
+        report.error != null -> "서버 등록에 실패했습니다. 15분마다 다시 올립니다(대기 ${report.left}건)."
         else -> ""
     }
 
