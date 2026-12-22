@@ -4,14 +4,39 @@ import kotlin.math.abs
 
 /** Conservative bitmap-glyph check: two diagonal counter-spaces, not the stacked holes of an 8. */
 object SlashedZeroDetector {
+    private val shrinks=listOf(0.0,.10,.18,.24,.30,.36,.42,.48,.55,.62,.68,.74,.80,.86)
+    private data class Glyph(val left: Int,val top: Int,val right: Int,val bottom: Int)
+    /** One threshold level's ink and its tall-enough components: they depend on the pixels only, not on the OCR text. */
+    private class Level(val ink: BooleanArray,val glyphs: List<Glyph>)
+    private class Prepared(val width: Int,val height: Int,val pixels: IntArray,val levels: List<Level?>)
+    /**
+     * The zero check asks the same crop (and its smoothed copies) about one to six digit counts, each at all
+     * fourteen thresholds: on a slow tablet that relabelled the whole crop hundreds of times per cell. Levels
+     * are kept for the last few pixel contents (compared in full, so a hit is the very same image).
+     */
+    private val recent=ArrayDeque<Prepared>()
+    private const val KEEP=12
+
     fun correct(width: Int,height: Int,pixels: IntArray,recognized: String): String? {
-        val results=listOf(0.0,.10,.18,.24,.30,.36,.42,.48,.55,.62,.68,.74,.80,.86).mapNotNull { correctAt(width,height,pixels,recognized,it) }
-        return results.groupingBy { it }.eachCount().entries.firstOrNull { it.value>=2 }?.key
-    }
-    private fun correctAt(width: Int,height: Int,pixels: IntArray,recognized: String,shrink: Double): String? {
         val raw=recognized.replace(Regex("\\s"),"")
         if(!raw.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) || raw.none { it=='8' || it=='9' }) return null
         if(width<5 || height<8 || pixels.size!=width*height) return null
+        val levels=prepared(width,height,pixels)
+        val results=levels.mapNotNull { level -> level?.let { correctAt(width,height,it,raw) } }
+        return results.groupingBy { it }.eachCount().entries.firstOrNull { it.value>=2 }?.key
+    }
+    private fun prepared(width: Int,height: Int,pixels: IntArray): List<Level?> {
+        synchronized(recent) {
+            recent.firstOrNull { it.width==width && it.height==height && it.pixels.contentEquals(pixels) }?.let { return it.levels }
+        }
+        val levels=levels(width,height,pixels)
+        synchronized(recent) {
+            recent.addFirst(Prepared(width,height,pixels.copyOf(),levels))
+            while(recent.size>KEEP) recent.removeLast()
+        }
+        return levels
+    }
+    private fun levels(width: Int,height: Int,pixels: IntArray): List<Level?> {
         val gray=IntArray(pixels.size) { i -> val c=pixels[i]; ((c shr 16 and 255)*299+(c shr 8 and 255)*587+(c and 255)*114)/1000 }
         val histogram=IntArray(256)
         gray.forEach { histogram[it]++ }
@@ -25,17 +50,22 @@ object SlashedZeroDetector {
             val score=darkCount.toDouble()*brightCount*delta*delta
             if(score>best) { best=score; threshold=value }
         }
-        if(best<=0) return null
+        if(best<=0) return shrinks.map { null }
         val edge=mutableListOf<Int>()
         for(x in 0 until width) { edge.add(gray[x]); edge.add(gray[(height-1)*width+x]) }
         for(y in 0 until height) { edge.add(gray[y*width]); edge.add(gray[y*width+width-1]) }
         val lightBackground=edge.count { it>threshold }>=edge.size/2
+        val otsu=threshold; val darkest=gray.min(); val brightest=gray.max()
+        val queue=IntArray(pixels.size)
+        return shrinks.map { shrink -> level(width,height,gray,lightBackground,otsu,darkest,brightest,shrink,queue) }
+    }
+    private fun level(width: Int,height: Int,gray: IntArray,lightBackground: Boolean,otsu: Int,darkest: Int,brightest: Int,
+                      shrink: Double,queue: IntArray): Level? {
         // Bright LCD halos close the diagonal counters at Otsu's threshold.
         // Requiring agreement at multiple source thresholds avoids treating a single noisy hole as evidence.
-        threshold=if(lightBackground) (threshold-(threshold-gray.min())*shrink).toInt() else (threshold+(gray.max()-threshold)*shrink).toInt()
-        val ink=BooleanArray(pixels.size) { if(lightBackground) gray[it]<=threshold else gray[it]>threshold }
-        data class Glyph(val left: Int,val top: Int,val right: Int,val bottom: Int)
-        val seen=BooleanArray(pixels.size); val queue=IntArray(pixels.size)
+        val threshold=if(lightBackground) (otsu-(otsu-darkest)*shrink).toInt() else (otsu+(brightest-otsu)*shrink).toInt()
+        val ink=BooleanArray(gray.size) { if(lightBackground) gray[it]<=threshold else gray[it]>threshold }
+        val seen=BooleanArray(gray.size)
         val glyphs=mutableListOf<Glyph>()
         for(seed in ink.indices) {
             if(!ink[seed] || seen[seed]) continue
@@ -53,9 +83,15 @@ object SlashedZeroDetector {
             }
             if(bottom-top>=7 && right-left>=4) glyphs.add(Glyph(left,top,right,bottom))
         }
-        val maxHeight=glyphs.maxOfOrNull { it.bottom-it.top+1 } ?: return null
+        if(glyphs.isEmpty()) return null
+        return Level(ink,glyphs)
+    }
+    private fun correctAt(width: Int,height: Int,level: Level,raw: String): String? {
+        val maxHeight=level.glyphs.maxOf { it.bottom-it.top+1 }
         val positions=raw.indices.filter { raw[it]!='.' }
-        val componentsDigits=glyphs.filter { it.bottom-it.top+1>=maxHeight*.65 }.sortedBy { it.left }
+        val componentsDigits=level.glyphs.filter { it.bottom-it.top+1>=maxHeight*.65 }.sortedBy { it.left }
+        // split() cleans the ink it is given, and the holes below are then read from that cleaned ink: give it a copy.
+        val ink=if(componentsDigits.size==positions.size) level.ink else level.ink.copyOf()
         val digits=if(componentsDigits.size==positions.size) componentsDigits else
             DigitGlyphSegmentation.split(width,height,ink,positions.map { raw[it] })
                 ?.map { Glyph(it.left,it.top,it.right-1,it.bottom-1) } ?: return null
