@@ -64,18 +64,22 @@ internal class InjectionJournalStore(context: Context, name: String = "injection
     /** A row [JournalSync] still has to send: a save, or a delete when [deleted]. */
     data class Upload(val entry: Entry, val updatedAt: Long, val deleted: Boolean)
 
+    /** [date] is a 생산일자 ([ProductionDay]): journals before 08:00 of the next calendar day belong to it. */
     fun list(owner: String, date: String, machine: String): List<Entry> {
         val conditions = mutableListOf("owner = ?", "deleted = 0")
         val arguments = mutableListOf(owner)
         if (date.isNotEmpty()) {
-            conditions += "work_date = ?"
+            conditions += "work_date IN (?, ?)"
             arguments += date
+            arguments += ProductionDay.next(date)
         }
         if (machine.isNotEmpty()) {
             conditions += "machine = ?"
             arguments += machine
         }
-        return query(conditions.joinToString(" AND "), arguments.toTypedArray())
+        return query(conditions.joinToString(" AND "), arguments.toTypedArray()).filter {
+            date.isEmpty() || ProductionDay.of(it.form.optString("date"), it.form.optString("time")) == date
+        }
     }
 
     /** Journals of this tablet not on the server yet, every 사번's: saved ones to show, deleted ones to hide. */

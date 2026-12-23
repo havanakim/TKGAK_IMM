@@ -19,13 +19,15 @@ internal object JournalServer {
         s.executeQuery("SELECT OBJECT_ID(N'dbo.$TABLE',N'U')").use { r -> r.next() && r.getObject(1) != null }
     }
 
-    /** Journals of every 사번 for [date] (blank: all days) and [machine] (blank: all), newest first; null without the table. */
+    /** Journals of every 사번 for 생산일자 [date] ([ProductionDay]; blank: all days) and [machine] (blank: all), newest first; null without the table. */
     fun search(date: String, machine: String): List<InjectionJournalStore.Entry>? =
         DBHelper.openConnection().use { c ->
             if (!available(c)) return null
             c.prepareStatement("""
                 SELECT TOP ($LIMIT) JOURNAL_UID, USER_ID, SOURCE, FORM_JSON FROM dbo.$TABLE
-                WHERE DELETED = 0 AND (? = '' OR WORK_DATE = CONVERT(date, NULLIF(?, ''), 23))
+                WHERE DELETED = 0 AND (? = '' OR CONVERT(date, NULLIF(?, ''), 23) =
+                    CASE WHEN TRY_CONVERT(time, NULLIF(LTRIM(RTRIM(JSON_VALUE(FORM_JSON, '$.time'))), N'')) < '08:00'
+                         THEN DATEADD(DAY, -1, WORK_DATE) ELSE WORK_DATE END)
                   AND (? = '' OR MACHINE_NO = ?)
                 ORDER BY WORK_DATE DESC, UPDATED_AT DESC
             """.trimIndent()).use { s ->

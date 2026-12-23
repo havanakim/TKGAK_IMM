@@ -47,7 +47,8 @@ class CpvcJournalActivity : AppCompatActivity() {
     private lateinit var panel: LinearLayout
     private lateinit var status: TextView
     private lateinit var scroll: ScrollView
-    private var dateFilter = today()
+    /** 조회 화면의 생산일자 (08시~다음날 07:59); blank: all days. */
+    private var dateFilter = ProductionDay.at(Date())
     private var machineFilter = ""
     private var shiftFilter = ""
     private var busy = false
@@ -272,7 +273,7 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     /**
      * [form] with the values of [capture]: extracted measurements and HMI fields replace what is there (they are
-     * orange again, no longer "typed"); 품목·규격·캐비티·특이사항 are only filled when empty. 작성일·호기 stay.
+     * pink again, no longer "typed"); 품목·규격·캐비티·특이사항 are only filled when empty. 작성일·호기 stay.
      */
     /**
      * 현재 온도 from the 온도(c)/(m) screen into the open form: 사출부 온도 NH·H4~H1 and 유온온도, shown in the HMI color
@@ -312,12 +313,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             form.put(temperatureImageKey, photoId)
         }
         editor(form, id, state.getString("source")?.takeIf(String::isNotBlank), draftChecked = true, draftNow = true)
-        val names = mapOf("NH" to "노즐", TemperatureReader.OIL to "유온온도")
-        fun name(key: String) = key.removePrefix(ColorTemperatureReader.SET_POINT).let {
-            names[it] ?: it
-        } + if (key.startsWith(ColorTemperatureReader.SET_POINT)) " 설정온도" else ""
-        status.text =
-            "$screen 온도를 반영하고 임시저장했습니다: " + keys.joinToString(" · ") { "${name(it)} ${values.getString(it)}" }
+        // The values themselves show in the form, in the HMI color; listing them here took several lines on a phone.
+        status.text = "$screen 온도 ${keys.size}개를 반영하고 임시저장했습니다."
     }
 
     private fun mergeCapture(form: JSONObject, capture: JSONObject): JSONObject {
@@ -536,7 +533,7 @@ class CpvcJournalActivity : AppCompatActivity() {
 
     /** Opens the 조회 screen with [entry] shown in the detail panel under the list, like AKEP #cpvcDetail. */
     private fun detail(entry: InjectionJournalStore.Entry) {
-        dateFilter = entry.form.optString("date")
+        dateFilter = productionDate(entry.form)
         list(selected = entry)
     }
 
@@ -568,7 +565,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             textSize = 13f
             setPadding(dp(8), 0, dp(4), 0)
         }
-        caption("작업일")
+        caption("생산일자")
         val date = EditText(this).apply {
             setText(dateFilter.replace('-', '/'))
             hint = "전체"
@@ -597,7 +594,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         compactButton("조회", filter) {
             val day = date.text.toString().trim().replace('/', '-')
             if (day.isNotEmpty() && !validDate(day)) {
-                status.text = "작업일을 YYYY/MM/DD 형식으로 입력하세요. 빈칸은 전체입니다."
+                status.text = "생산일자를 YYYY/MM/DD 형식으로 입력하세요. 빈칸은 전체입니다."
                 return@compactButton
             }
             dateFilter = day
@@ -632,7 +629,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val sheet = JournalEntrySheet(this@CpvcJournalActivity, listHost)
                 val head = sheet.row()
                 for ((title, span) in listOf(
-                    "작업일" to 2,
+                    "생산일자" to 2,
                     "측정시간" to 1,
                     "호기" to 1,
                     "근무조" to 1,
@@ -653,7 +650,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     val fill =
                         if (selected != null && sameJournal(entry, selected)) JournalEntrySheet.MANUAL else Color.WHITE
                     val row = sheet.row()
-                    sheet.text(row, form.optString("date"), 2, fill, false)
+                    sheet.text(row, productionDate(form), 2, fill, false)
                     sheet.text(row, form.optString("time"), 1, fill, false)
                     sheet.text(row, form.optString("machine"), 1, fill, false)
                     sheet.text(row, shiftLabel(form.optString("shift")), 1, fill, false)
@@ -732,13 +729,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         val unsent = store.unsent()
         val unsentIds = unsent.map { it.entry.uid }.toSet()
         val localById = local.associateBy { it.uid }
-        fun matches(form: JSONObject) = (day.isEmpty() || form.optString("date") == day) &&
+        fun matches(form: JSONObject) = (day.isEmpty() || productionDate(form) == day) &&
             (machine.isEmpty() || form.optString("machine") == machine)
         val rows = server.filter { it.uid !in unsentIds }.map { localById[it.uid] ?: it } +
             unsent.filter { !it.deleted && matches(it.entry.form) }.map { it.entry }
         return rows.sortedWith(compareByDescending<InjectionJournalStore.Entry> { it.form.optString("date") }
             .thenByDescending { it.form.optString("time") }) to true
     }
+
+    private fun productionDate(form: JSONObject) =
+        ProductionDay.of(form.optString("date"), form.optString("time"))
 
     private fun sameJournal(a: InjectionJournalStore.Entry, b: InjectionJournalStore.Entry) =
         if (a.uid.isNotBlank() && b.uid.isNotBlank()) a.uid == b.uid else a.id > 0 && a.id == b.id
@@ -1384,25 +1384,25 @@ class CpvcJournalActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             panel.addView(this)
         }
-        // Source summary and previous-value notice share one line to the left of the buttons.
+        // To the left of the buttons, one below the other: source summary and 이전값 notice. Messages get a full-width
+        // line under them. Side by side, a long message (HMI·온도 반영) squeezed its neighbours into tall columns.
         val sourceInfo = original.optString("requestId").takeIf(String::isNotBlank)?.let {
             val count = original.optInt("sourceMeasurementCount", -1)
             if (count >= 0) "추출자료 $it · 실측값 ${count}개 반영" else "선택한 추출자료 번호 $it"
         }
-        val infoLine = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             toolbar.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        if (sourceInfo != null) label(sourceInfo, infoLine).apply {
+        if (sourceInfo != null) label(sourceInfo, info).apply {
             textSize = 14f
             setPadding(0, 0, dp(12), 0)
         }
-        // Messages (호기를 먼저 선택하세요 …) sit on this line too, before the 이전값 notice, instead of a line of their own.
+        // Messages (호기를 먼저 선택하세요 …): the line is gone while there is none.
         (status.parent as? ViewGroup)?.removeView(status)
-        infoLine.addView(status, LinearLayout.LayoutParams(-2, -2))
+        panel.addView(status, LinearLayout.LayoutParams(-1, -2))
         status.textSize = 14f
-        status.setPadding(0, 0, dp(12), 0)
-        val previousStatus = label("", infoLine).apply { textSize = 14f }
+        val previousStatus = label("", info).apply { textSize = 14f }
         fun action(title: String, click: () -> Unit) = Button(this).apply {
             text = title
             setOnClickListener { if (!busy) click() }
@@ -1442,7 +1442,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val cpvc = manual || original.optString("machine") in MachineNoPicker.numbers
         var catalogItemSelected = original.optBoolean("catalogItemSelected")
         lateinit var machineSelector: Spinner
-        // Input backgrounds: values taken from the HMI capture are orange until changed; values typed by keyboard
+        // Input backgrounds: values taken from the HMI capture are pink until changed; values typed by keyboard
         // are green and stay so after saving ("typedFields"); values filled by a lookup (품목 선택) keep the cell's fill.
         val hmiKeys =
             listOf("injectionFields", "meteringFields", "temperatureFields").flatMap { name ->
@@ -1457,13 +1457,16 @@ class CpvcJournalActivity : AppCompatActivity() {
         val controls = linkedMapOf<String, View>()
         val titles = mutableMapOf<String, String>()
         val markers = mutableMapOf<String, () -> Unit>()
+        // Fill of the inputs being built (blank or looked up): white at the top, the HMI pink for the first 실측값 row,
+        // light green for everything below it (light yellow there once an HMI value is in).
+        var cellFill = Color.WHITE
         fun sheetEdit(
             cell: LinearLayout,
             key: String,
             title: String,
             initial: String,
             type: Int,
-            filled: Int = Color.WHITE
+            filled: Int = cellFill
         ) = EditText(this).apply {
             this.id = View.generateViewId()
             contentDescription = title
@@ -1480,8 +1483,9 @@ class CpvcJournalActivity : AppCompatActivity() {
                 error = null
                 background = sheet.box(
                     when {
-                        text.isBlank() -> Color.WHITE
+                        text.isBlank() -> filled
                         key in typedKeys -> JournalEntrySheet.TYPEDFILL
+                        key in hmiKeys && filled == JournalEntrySheet.BELOWFILL -> JournalEntrySheet.BELOWHMIFILL
                         key in hmiKeys -> JournalEntrySheet.HMIFILL
                         else -> filled
                     }
@@ -1536,8 +1540,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 key,
                 title,
                 display,
-                type,
-                Color.WHITE
+                type
             )
             edits[key] = view
             if (key in listOf("date", "item", "spec")) lookupInputs += view
@@ -1670,7 +1673,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             minWidth = 0
             minimumWidth = 0
             setPadding(0, 0, 0, 0)
-            background = sheet.box(Color.WHITE)
+            background = sheet.box(JournalEntrySheet.BELOWFILL)
             setTextColor(JournalEntrySheet.INK)
             contentDescription = "원료명 선택"
             setTypeface(typeface, Typeface.BOLD)
@@ -1680,17 +1683,17 @@ class CpvcJournalActivity : AppCompatActivity() {
             selectOption("원료명 선택", materialOptions) { selected ->
                 material = selected
                 materialButton.text = selected
-                materialButton.background = sheet.box(Color.WHITE)
+                materialButton.background = sheet.box(JournalEntrySheet.BELOWFILL)
                 status.text = ""
             }
         }
         materialButton.setOnClickListener { if (!busy) selectMaterial() }
-        if (material.isNotBlank()) materialButton.background = sheet.box(Color.WHITE)
+        if (material.isNotBlank()) materialButton.background = sheet.box(JournalEntrySheet.BELOWFILL)
         controls["MATERIAL"] = materialButton
         titles["MATERIAL"] = "원료명"
         markers["MATERIAL"] = {
             materialButton.background =
-                sheet.box(Color.WHITE)
+                sheet.box(JournalEntrySheet.BELOWFILL)
         }
         if (id == null && !manual) {
             machineSelector.isEnabled = false
@@ -1834,7 +1837,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                             spKey,
                             "$name 설정온도",
                             original.optJSONObject(SET_POINTS)?.optString(key).orEmpty(),
-                            number
+                            number,
+                            Color.WHITE
                         )
                     } else sheet.text(sp, "", 1, Color.WHITE, false)
                 }
@@ -1858,7 +1862,10 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
 
-        for (spec in sheetBlocks) block(spec.title, spec.columns, spec.bands)
+        for ((index, spec) in sheetBlocks.withIndex()) {
+            cellFill = if (index == 0) JournalEntrySheet.HMIFILL else JournalEntrySheet.BELOWFILL
+            block(spec.title, spec.columns, spec.bands)
+        }
         // Time rows take the left 6 columns; the two extra-condition rows share the remaining 10 columns.
         val times = timeColumns
         val timeRow = sheet.row()
@@ -2202,7 +2209,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     CaptureOriginals.release(filesDir, it)
                     CaptureOriginals.uploadPending(filesDir, owner)
                 }
-                dateFilter = today()
+                dateFilter = ProductionDay.at(Date())
                 machineFilter = ""
                 list("공정일지를 저장했습니다.")
             }

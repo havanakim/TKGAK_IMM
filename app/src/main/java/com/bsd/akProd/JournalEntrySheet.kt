@@ -50,7 +50,7 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
         }
         for ((title, fill) in listOf(
             "노란색 · DB 조회 / 직접 입력" to LOOKUP, "회색 · 자동계산" to CALCULATED,
-            "주황색 · HMI 추출값" to HMIFILL, "초록색 · 키보드 입력" to TYPEDFILL
+            "분홍색 · HMI 추출값" to HMIFILL, "초록색 · 키보드 입력" to TYPEDFILL
         )) line.addView(TextView(context).apply {
             text = title
             textSize = 11f
@@ -109,7 +109,11 @@ internal class JournalEntrySheet(private val context: Context, parent: LinearLay
         /** HMI 촬영 button tint. */
         const val HMIINK = 0xFFE65100.toInt()
         /** Input backgrounds on the 등록 screen: values from the HMI capture, values typed by keyboard. */
-        const val HMIFILL = 0xFFFFD49A.toInt()
+        const val HMIFILL = 0xFFFFD2D0.toInt()
+        /** Inputs below the first 실측값 row that hold no HMI value. */
+        const val BELOWFILL = 0xFFE8FFE8.toInt()
+        /** The same inputs when they hold an HMI value. */
+        const val BELOWHMIFILL = 0xFFFFFFE0.toInt()
         const val TYPEDFILL = 0xFFCDEBCF.toInt()
         /** Navy font of the values on those backgrounds. */
         const val MARKEDINK = 0xFF000080.toInt()
