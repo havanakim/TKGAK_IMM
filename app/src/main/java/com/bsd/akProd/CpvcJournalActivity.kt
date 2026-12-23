@@ -650,7 +650,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     val fill =
                         if (selected != null && sameJournal(entry, selected)) JournalEntrySheet.MANUAL else Color.WHITE
                     val row = sheet.row()
-                    sheet.text(row, productionDate(form), 2, fill, false)
+                    sheet.text(row, form.optString("date"), 2, fill, false)
                     sheet.text(row, form.optString("time"), 1, fill, false)
                     sheet.text(row, form.optString("machine"), 1, fill, false)
                     sheet.text(row, shiftLabel(form.optString("shift")), 1, fill, false)
