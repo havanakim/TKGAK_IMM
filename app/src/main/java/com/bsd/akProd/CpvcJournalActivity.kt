@@ -683,7 +683,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                         if (photos != null) CaptureOriginals.showIfAvailable(
                             this@CpvcJournalActivity, photos
                         ) { _, open ->
-                            compactButton("보기", cell, open)
+                            compactButton("보기", cell, open).fillCell()
                         }
                         if (cell.childCount == 0) label("—", cell).apply {
                             textSize = 12f; gravity = Gravity.CENTER
@@ -696,7 +696,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                     }
                     if (canDelete(entry)) compactButton(
                         "삭제", sheet.cell(row, 1, fill)
-                    ) { confirmDelete(entry) }
+                    ) { confirmDelete(entry) }.fillCell()
                     else sheet.text(row, "—", 1, fill, false)
                 }
                 val current =
@@ -1156,6 +1156,13 @@ class CpvcJournalActivity : AppCompatActivity() {
             setOnClickListener { if (!busy) click() }
             container.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         }
+
+    /** As wide as its list cell with the title on one line: on a phone the usual padding left no room for it. */
+    private fun Button.fillCell() {
+        maxLines = 1
+        setPadding(0, 0, 0, 0)
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+    }
 
     /** Shows the 이전값 of the same 호기·품목·규격 ([JournalPreviousLookup]) and reports a definite answer to [loaded]. */
     private fun loadPrevious(
