@@ -1076,7 +1076,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), 0)
         }
-        // From the form's HMI button a 호기 is known: C01~C06·C16 have the color HMI, the others the mono one.
+        // From the form's HMI button a 호기 is known: CPS01~CPS06·CPS16 have the color HMI, the others the mono one.
         val rows = listOf(color to R.color.tkg_green, mono to R.color.mono_gray).let { both ->
             when {
                 machine.isBlank() -> both
@@ -2418,7 +2418,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         /** 제품코드 (품번) of the 품목 chosen from the catalog. */
         private const val PRODUCT_CODE = "productCode"
         /** 사출기 with a color HMI screen; every other CP 사출기 has a mono one. */
-        private val colorHmiMachines = setOf("C01", "C02", "C03", "C04", "C05", "C06", "C16")
+        private val colorHmiMachines = setOf("CPS01", "CPS02", "CPS03", "CPS04", "CPS05", "CPS06", "CPS16")
         private const val temperatureImageKey = "TEMPERATURE_ORIGINAL_IMAGE_ID"
         private val machines = MachineNoPicker.numbers + MachineNoPicker.pbNumbers
         private val conditionColumns = linkedMapOf(

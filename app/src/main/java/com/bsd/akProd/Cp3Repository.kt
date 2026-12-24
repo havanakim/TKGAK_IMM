@@ -62,7 +62,7 @@ object Cp3Repository {
                 ORDER BY CAPTURED_AT DESC,REQUEST_ID DESC OFFSET ? ROWS FETCH NEXT 21 ROWS ONLY
             """.trimIndent()
             ).use { statement ->
-                // DEVICE_CODE holds the 사출기 호기 (C01~C16) and ROUND_NO its 차수.
+                // DEVICE_CODE holds the 사출기 호기 (CPS01~CPS16) and ROUND_NO its 차수.
                 statement.queryTimeout = 30; statement.setString(1, user)
                 statement.setString(2, from); statement.setString(3, toExclusive); statement.setInt(4, offset)
                 statement.executeQuery().use { rows ->

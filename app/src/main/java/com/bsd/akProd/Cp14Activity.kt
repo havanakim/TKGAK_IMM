@@ -63,7 +63,7 @@ class Cp14Activity : AppCompatActivity() {
     /** The menu ("screenType" extra): "" CP 사출/보압(mono), METERING CP 계량/배압(m), PB_INJECTION, PB_METERING. */
     private val menu get() = intent.getStringExtra("screenType").orEmpty()
     private val meteringMenu get() = menu == Cp14TableReader.METERING
-    /** PB 사출/보압 and PB 계량/배압: one fixed screen each, 호기 P01~P16, JSON "HMI":"P". */
+    /** PB 사출/보압 and PB 계량/배압: one fixed screen each, 호기 PBS01~PBS12, JSON "HMI":"P". */
     private val pbMenu get() = menu in Cp14TableReader.pbPages
     private val menuTitle
         get() = when (menu) {
@@ -145,7 +145,7 @@ class Cp14Activity : AppCompatActivity() {
         }
         body.addView(pageSelector); editing.add(pageSelector)
         // 호기 comes with the 공정일지 form; it is asked for only when unknown. The 차수 is numbered by the save itself.
-        machine = MachineNoPicker(this, 23500, if (pbMenu) "P" else "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
+        machine = MachineNoPicker(this, 23500, if (pbMenu) "PBS" else "CPS", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
         if (machine.visible) {
             label("사출기 호기")
             body.addView(machine.spinner, LinearLayout.LayoutParams(-1, -2)); editing.add(machine.spinner)

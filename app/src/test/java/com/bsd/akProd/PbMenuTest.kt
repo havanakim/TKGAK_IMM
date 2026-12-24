@@ -134,9 +134,9 @@ class PbMenuTest {
 
     @Test
     fun pbMachinesAndHistoryFilter() {
-        assertEquals((1..16).map { "P%02d".format(it) }, MachineNoPicker.pbNumbers)
-        assertEquals("P14", CaptureSaveRepository.machineNo("""{"HMI":"P","MACHINE":"P14"}"""))
-        assertEquals("P14 · 2차", CaptureSaveRepository.deviceLabel("P14", 2))
+        assertEquals((1..12).map { "PBS%02d".format(it) }, MachineNoPicker.pbNumbers)
+        assertEquals("PBS12", CaptureSaveRepository.machineNo("""{"HMI":"P","MACHINE":"PBS12"}"""))
+        assertEquals("PBS12 · 2차", CaptureSaveRepository.deviceLabel("PBS12", 2))
         assertEquals("P", Cp14Repository.hmiOf(Cp14TableReader.PB_METERING))
         assertEquals("M", Cp14Repository.hmiOf(Cp14TableReader.METERING))
         // PB history never lists old JSON without "HMI" (always CP).

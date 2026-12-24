@@ -7,10 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JournalPreviousLookupTest {
-    private fun form(date: String, time: String, item: String = "엘보류 / 엘보", spec: String = "65mm", machine: String = "C01") =
+    private fun form(date: String, time: String, item: String = "엘보류 / 엘보", spec: String = "65mm", machine: String = "CPS01") =
         mapOf("date" to date, "time" to time, "item" to item, "spec" to spec, "machine" to machine)
 
-    private val query = JournalPreviousLookup.Query("C01", "2026-12-24", "09:16", "엘보류 / 엘보", "65mm", "", "")
+    private val query = JournalPreviousLookup.Query("CPS01", "2026-12-24", "09:16", "엘보류 / 엘보", "65mm", "", "")
 
     @Test
     fun onlyTheSameMachineItemAndSpecUpToNowMatches() {
@@ -20,7 +20,7 @@ class JournalPreviousLookupTest {
         assertFalse(JournalPreviousLookup.matches(query, form("2026-12-24", "10:00")::getValue))
         assertFalse(JournalPreviousLookup.matches(query, form("2026-12-25", "01:00")::getValue))
         assertFalse(JournalPreviousLookup.matches(query, form("2026-12-23", "17:20", spec = "80mm")::getValue))
-        assertFalse(JournalPreviousLookup.matches(query, form("2026-12-23", "17:20", machine = "C02")::getValue))
+        assertFalse(JournalPreviousLookup.matches(query, form("2026-12-23", "17:20", machine = "CPS02")::getValue))
     }
 
     @Test

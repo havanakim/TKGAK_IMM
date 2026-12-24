@@ -13,7 +13,7 @@ import java.util.UUID
  * tombstone until the server has it too. The 조회 list reads the server and falls back to these rows offline.
  */
 internal class InjectionJournalStore(context: Context, name: String = "injection-journal.db") :
-    SQLiteOpenHelper(context, name, null, 2) {
+    SQLiteOpenHelper(context, name, null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -36,7 +36,12 @@ internal class InjectionJournalStore(context: Context, name: String = "injection
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2) { "지원하지 않는 공정일지 DB 버전입니다." }
+        check(oldVersion in 1..3 && newVersion == 4) { "지원하지 않는 공정일지 DB 버전입니다." }
+        if (oldVersion < 2) addServerColumns(db)
+        renameMachines(db)
+    }
+
+    private fun addServerColumns(db: SQLiteDatabase) {
         // Journals saved before the server table: each gets its server id and is uploaded once.
         db.execSQL("ALTER TABLE journal ADD COLUMN uid TEXT")
         db.execSQL("ALTER TABLE journal ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
@@ -50,6 +55,19 @@ internal class InjectionJournalStore(context: Context, name: String = "injection
             )
         }
         db.execSQL("CREATE UNIQUE INDEX journal_uid ON journal(uid)")
+    }
+
+    /**
+     * C01~C16 became CPS01~CPS16 and P01~P12 PBS01~PBS12 (scripts/cps- and pbs-machine-code.sql on the server). updated_at and pending
+     * stay, so nothing is sent again only because of this.
+     */
+    private fun renameMachines(db: SQLiteDatabase) {
+        db.rawQuery("SELECT id, machine, form FROM journal", null).use { rows ->
+            while (rows.moveToNext()) db.execSQL(
+                "UPDATE journal SET machine = ?, form = ? WHERE id = ?",
+                arrayOf<Any>(MachineCode.current(rows.getString(1)), MachineCode.currentJson(rows.getString(2)), rows.getLong(0))
+            )
+        }
     }
 
     /**

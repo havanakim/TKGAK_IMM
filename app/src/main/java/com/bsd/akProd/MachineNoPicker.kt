@@ -9,27 +9,27 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * 사출기 호기 (C01~C16) and today's 차수 of a CP registration screen. Opened from the 공정일지 form the 호기 is
+ * 사출기 호기 (CPS01~CPS16) and today's 차수 of a CP registration screen. Opened from the 공정일지 form the 호기 is
  * [given] and neither is shown; without it (HMI 데이타 추출 from the 추출자료 list) only the 호기 is chosen here, with
  * no default. The 차수 is numbered by the save itself ([RoundAssignment]) and never shown.
  */
 class MachineNoPicker(
     private val activity: AppCompatActivity,
     viewId: Int,
-    prefix: String = "C",
+    prefix: String = "CPS",
     given: String?,
     state: Bundle?
 ) {
     companion object {
-        /** CP 사출기 C01~C16. */
-        val numbers = numbers("C")
-        /** PB 사출기 P01~P16. */
-        val pbNumbers = numbers("P")
-        fun numbers(prefix: String) = (1..16).map { "$prefix%02d".format(it) }
+        /** CP 사출기 CPS01~CPS16. */
+        val numbers = numbers("CPS")
+        /** PB 사출기 PBS01~PBS12. */
+        val pbNumbers = numbers("PBS", 12)
+        fun numbers(prefix: String, count: Int = 16) = (1..count).map { "$prefix%02d".format(it) }
         private const val MACHINE = "machineNo"
     }
 
-    private val numbers = numbers(prefix)
+    private val numbers = if (prefix == "PBS") pbNumbers else numbers(prefix)
     private val given = given?.takeIf { it in numbers }
 
     /** Whether the operator has to choose the 호기, so [spinner] belongs on the screen. */

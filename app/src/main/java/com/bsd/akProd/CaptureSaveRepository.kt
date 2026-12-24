@@ -21,7 +21,7 @@ internal object CaptureSaveRepository {
     /** JSON "HMI": the first item of every saved JSON, telling the color menus from the mono menus. */
     const val HMI_COLOR = "C"
     const val HMI_MONO = "M"
-    /** PB 사출기 menus (PB 사출/보압 JSON1, PB 계량/배압 JSON2); their 호기 are P01~P16. */
+    /** PB 사출기 menus (PB 사출/보압 JSON1, PB 계량/배압 JSON2); their 호기 are PBS01~PBS12. */
     const val HMI_PB = "P"
 
     enum class Target(val jsonColumn: String, val machine: String) {
@@ -78,6 +78,8 @@ internal object CaptureSaveRepository {
     ): Long {
         require(user.isNotBlank()) { "다시 로그인하세요." }
         require(capturedAt.isNotBlank() && json.isNotBlank()) { "등록 요청과 입력값을 확인하세요." }
+        // A capture kept on the tablet since before the CPS and PBS codes is saved with its new code.
+        val current = MachineCode.currentJson(json)
         var lastStage = "저장 준비"
         var session = "미확인"
         fun stage(value: String) {
@@ -103,16 +105,16 @@ internal object CaptureSaveRepository {
                             }
                         }
                     }
-                    // DEVICE_CODE holds the 사출기 호기 (C01~C16) chosen on the registration screen, the same
+                    // DEVICE_CODE holds the 사출기 호기 (CPS01~CPS16) chosen on the registration screen, the same
                     // value as the JSON "MACHINE". A request drafted before the picker keeps the menu code.
-                    val machine = machineNo(json)
+                    val machine = machineNo(current)
                     val deviceCode = machine ?: target.machine
                     val place = if (machine != null) {
                         stage("등록 차수를 정하는 중")
                         RoundAssignment.place(dayRows(c, target.jsonColumn, machine, capturedAt), user, capturedAt, journalCapture)
                     } else RoundAssignment.Place(null, null)
                     val existing = place.id
-                    val stored = place.round?.let { RoundAssignment.withRound(json, it) } ?: json
+                    val stored = place.round?.let { RoundAssignment.withRound(current, it) } ?: current
                     trace("request=$id round=${place.round} row=${existing ?: "new"} journal=${journalCapture != null}")
                     val savedId = if (existing != null) {
                         stage("기존 자료의 입력값을 갱신하는 중")
@@ -262,7 +264,7 @@ internal object CaptureSaveRepository {
 
     private const val journalMachineLookup = """
         CROSS APPLY (VALUES (COALESCE(
-            CASE WHEN LTRIM(RTRIM(DEVICE_CODE)) LIKE '[CP][0-9][0-9]' THEN LTRIM(RTRIM(DEVICE_CODE)) END,
+            CASE WHEN LTRIM(RTRIM(DEVICE_CODE)) LIKE 'CPS[0-9][0-9]' OR LTRIM(RTRIM(DEVICE_CODE)) LIKE 'PBS[0-9][0-9]' THEN LTRIM(RTRIM(DEVICE_CODE)) END,
             NULLIF(JSON_VALUE(CASE WHEN ISJSON(JSON1) = 1 THEN JSON1 END, '$.MACHINE'), ''),
             NULLIF(JSON_VALUE(CASE WHEN ISJSON(JSON2) = 1 THEN JSON2 END, '$.MACHINE'), ''),
             LTRIM(RTRIM(DEVICE_CODE))
@@ -346,13 +348,13 @@ internal object CaptureSaveRepository {
     internal fun requestId(id: String): Long =
         id.toLongOrNull() ?: throw IllegalArgumentException("내 저장자료에서 해당 건을 찾을 수 없습니다.")
 
-    /** The 사출기 호기 (CP C01~C16, PB P01~P16) written by the registration screens into the stored JSON, if any. */
+    /** The 사출기 호기 (CP CPS01~CPS16, PB PBS01~PBS12) written by the registration screens into the stored JSON, if any. */
     internal fun machineNo(json: String): String? =
-        Regex("\"MACHINE\"\\s*:\\s*\"([CP](0[1-9]|1[0-6]))\"").find(json)?.groupValues?.get(1)
+        Regex("\"MACHINE\"\\s*:\\s*\"(CPS(?:0[1-9]|1[0-6])|PBS(?:0[1-9]|1[0-2]))\"").find(json)?.groupValues?.get(1)
 
-    /** History list label such as "C05 · 3차"; null when the row predates the 호기 picker. */
+    /** History list label such as "CPS05 · 3차"; null when the row predates the 호기 picker. */
     internal fun deviceLabel(deviceCode: String?, round: Number?): String? =
-        deviceCode?.takeIf { it.matches(Regex("[CP][0-9]{2}")) }
+        deviceCode?.takeIf { it.matches(Regex("(CPS|PBS)[0-9]{2}")) }
             ?.let { code -> round?.let { "$code · ${it.toInt()}차" } ?: code }
 
     /** The 차수 (1, 2, 3 …) written by the registration screens into the stored JSON, if any. */

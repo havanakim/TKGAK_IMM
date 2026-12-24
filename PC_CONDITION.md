@@ -8,7 +8,7 @@ DB에는 [scripts/pc-condition-schema.sql](scripts/pc-condition-schema.sql)을 1
 | 컬럼 | 내용 |
 |---|---|
 | REQUEST_ID | bigint, 시퀀스 `dbo.SEQ_PC_CONDITION`에서 발급. 기존 UUID는 옮기지 않음 |
-| DEVICE_CODE | 사출기 호기: CP C01~C16, PB P01~P16 (기존 MACHINE_CODE) |
+| DEVICE_CODE | 사출기 호기: CP CPS01~CPS16, PB PBS01~PBS12 (기존 MACHINE_CODE) |
 | ROUND_NO | 차수 1, 2, 3… (호기와 함께 선택, 옮긴 기존 자료는 NULL) |
 | USER_ID | 작업자 |
 | CAPTURED_AT | 현지 촬영/불러오기 시각 |
@@ -53,14 +53,14 @@ SELECT REQUEST_ID, DEVICE_CODE, ROUND_NO, USER_ID, CAPTURED_AT,
        JSON_VALUE(JSON1,'$.FIELDS.IP5') AS IP5,      -- 사출/보압
        JSON_VALUE(JSON2,'$.FIELDS.S5') AS S5         -- 계량
 FROM [dbo].[TB_PC_CONDITION]
-WHERE DEVICE_CODE = 'C05' AND CAPTURED_AT >= '2026-11-23' AND CAPTURED_AT < '2026-11-24'
+WHERE DEVICE_CODE = 'CPS05' AND CAPTURED_AT >= '2026-11-23' AND CAPTURED_AT < '2026-11-24'
 ORDER BY ROUND_NO;
 ```
 
 ## PB 메뉴 (2026-11-27)
 
 - 메인 화면 등록·조회에 `PB 사출/보합`, `PB 계량/배압`을 추가했다. 기존 모노 메뉴는 `CP 사출/보합(mono)`, `CP 계량/배압(m)`로 이름을 바꿨다.
-- 호기는 P01~P16, JSON `"HMI":"P"`. PB 조회는 `"HMI":"P"`인 자료만 보여 주고(HMI 없는 예전 자료는 CP로 본다), CP 조회에는 PB 자료가 나오지 않는다.
+- 호기는 PBS01~PBS12, JSON `"HMI":"P"`. PB 조회는 `"HMI":"P"`인 자료만 보여 주고(HMI 없는 예전 자료는 CP로 본다), CP 조회에는 PB 자료가 나오지 않는다.
 - SCREEN_TYPE: PB 사출/보압 `PB_INJECTION_HOLDING`(JSON1), PB 계량/배압 `PB_METERING_BACK_PRESSURE`(JSON2).
 - PB 사출/보압: 사진 OCR 항목 IF5~IF1·IF0, IP5~IP1, IV5~IV1, HP1, HT1 + 공정관리일지의 직접 입력 항목
   (MOLD_NO, ITEM_NAME, SPEC, CAVITY, CT_INJECT, CT_COOL, CYCLE_TIME, NH, H4~H1, HOLD_GAUGE, SCREW_RPM, WATER_TEMP,

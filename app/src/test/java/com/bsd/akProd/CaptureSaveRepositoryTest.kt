@@ -11,8 +11,8 @@ import org.junit.Test
 
 class CaptureSaveRepositoryTest {
     private val time="2026-11-17T09:00:00.000"
-    private val payload="{\"MACHINE\":\"C07\",\"FIELDS\":{\"pressure\":\"10\"}}"
-    private fun stored(round: Int)="{\"MACHINE\":\"C07\",\"ROUND\":$round,\"FIELDS\":{\"pressure\":\"10\"}}"
+    private val payload="{\"MACHINE\":\"CPS07\",\"FIELDS\":{\"pressure\":\"10\"}}"
+    private fun stored(round: Int)="{\"MACHINE\":\"CPS07\",\"ROUND\":$round,\"FIELDS\":{\"pressure\":\"10\"}}"
 
     private class Database {
         var failInsert=false
@@ -93,9 +93,15 @@ class CaptureSaveRepositoryTest {
             // REQUEST_ID comes from the sequence; the device UUID and payload hash are not stored.
             assertFalse(insert.contains("PAYLOAD_SHA256") || insert.contains("(REQUEST_ID"))
             // No row of the 호기 yet: the first 차수, also written into the JSON.
-            assertEquals(listOf("C07","2026-11-17","2026-11-17","C07",1,"user",time,stored(1)),db.binds)
+            assertEquals(listOf("CPS07","2026-11-17","2026-11-17","CPS07",1,"user",time,stored(1)),db.binds)
             assertFalse(db.queries.any { it.contains("_PHOTO") || it.contains(".WRITE") })
         }
+    }
+
+    @Test fun captureKeptFromBeforeTheCpsCodesIsSavedWithTheNewCode() {
+        val db=Database()
+        CaptureSaveRepository.save(CaptureSaveRepository.Target.COLORED,"id","user",time,payload.replace("CPS07","C07"),connect=db::connection)
+        assertEquals(listOf("CPS07","2026-11-17","2026-11-17","CPS07",1,"user",time,stored(1)),db.binds)
     }
 
     @Test fun secondScreenUpdatesOnlyItsJsonColumnOfTheOwnRow() {
@@ -104,7 +110,7 @@ class CaptureSaveRepositoryTest {
             assertEquals(7L,CaptureSaveRepository.save(target,"id","user",time,payload,connect=db::connection))
             assertEquals(0,db.inserts); assertEquals(1,db.updates); assertEquals(1,db.commits)
             assertEquals("UPDATE [dbo].[TB_PC_CONDITION] SET $column=? WHERE REQUEST_ID=?",db.queries.single { it.startsWith("UPDATE") })
-            assertEquals(listOf("C07","2026-11-17","2026-11-17",stored(3),7L),db.binds)
+            assertEquals(listOf("CPS07","2026-11-17","2026-11-17",stored(3),7L),db.binds)
         }
     }
 
@@ -131,8 +137,8 @@ class CaptureSaveRepositoryTest {
         assertEquals(12,CaptureSaveRepository.roundNo("{\"ROUND\" : 12,\"X\":1}"))
         assertNull(CaptureSaveRepository.roundNo("{\"ROUND\":0}"))
         assertNull(CaptureSaveRepository.roundNo("{\"ROUND\":null}"))
-        assertEquals("C05 · 3차",CaptureSaveRepository.deviceLabel("C05",3))
-        assertEquals("C05",CaptureSaveRepository.deviceLabel("C05",null))
+        assertEquals("CPS05 · 3차",CaptureSaveRepository.deviceLabel("CPS05",3))
+        assertEquals("CPS05",CaptureSaveRepository.deviceLabel("CPS05",null))
         assertNull(CaptureSaveRepository.deviceLabel("CP14",2))
     }
 

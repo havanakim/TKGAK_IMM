@@ -16,7 +16,7 @@ class RoundAssignmentTest {
         assertEquals(Place(null, 1), place(listOf(row(1, 5, "A", true, day = "2026-12-23")), null))
     }
 
-    /** C01 on 2026-12-24: B's 2차 had only 계량, so A's 사출 went into it and A's 계량 became 3차. */
+    /** CPS01 on 2026-12-24: B's 2차 had only 계량, so A's 사출 went into it and A's 계량 became 3차. */
     @Test fun bothScreensOfAJournalShareANewRoundBesideAnotherWorkersHalfRow() {
         val other = row(155, 2, "B", filled = false)
         assertEquals(Place(null, 3), place(listOf(other), ""))
@@ -57,9 +57,9 @@ class RoundAssignmentTest {
     }
 
     @Test fun roundIsWrittenAfterTheMachine() {
-        assertEquals("""{"HMI":"C","MACHINE":"C01","ROUND":3,"FIELDS":{}}""",
-            RoundAssignment.withRound("""{"HMI":"C","MACHINE":"C01","FIELDS":{}}""", 3))
-        assertEquals("""{"MACHINE":"C01","ROUND":3,"FIELDS":{}}""",
-            RoundAssignment.withRound("""{"MACHINE":"C01","ROUND":2,"FIELDS":{}}""", 3))
+        assertEquals("""{"HMI":"C","MACHINE":"CPS01","ROUND":3,"FIELDS":{}}""",
+            RoundAssignment.withRound("""{"HMI":"C","MACHINE":"CPS01","FIELDS":{}}""", 3))
+        assertEquals("""{"MACHINE":"CPS01","ROUND":3,"FIELDS":{}}""",
+            RoundAssignment.withRound("""{"MACHINE":"CPS01","ROUND":2,"FIELDS":{}}""", 3))
     }
 }

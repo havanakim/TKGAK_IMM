@@ -100,7 +100,7 @@ open class Cp3Activity : AppCompatActivity() {
         label(if(recordPage==Cp3TableReader.METERING) "계량 1→2→3→4→5: 압력·속도·위치·배압 / 흘림방지1·2: 압력·속도·위치. 표시 없는 배압은 입력할 수 없습니다."
             else "보압 3→2→1: 압력·속도·시간 / 사출 5→4→3→2→1: 압력·속도·시간·위치")
         // 호기 comes with the 공정일지 form; it is asked for only when unknown. The 차수 is numbered by the save itself.
-        machine = MachineNoPicker(this, 23500, "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
+        machine = MachineNoPicker(this, 23500, "CPS", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
         if (machine.visible) {
             label("사출기 호기")
             body.addView(machine.spinner, LinearLayout.LayoutParams(-1, -2)); editing.add(machine.spinner)

@@ -4,7 +4,7 @@
 -- SQL Server 2016 (STRING_AGG 없음) 에서 동작하도록 FOR XML PATH 로 열 목록을 만듭니다.
 DECLARE @from    date         = '2026-12-01';   -- 작업일 시작 (포함)
 DECLARE @to      date         = '2026-12-31';   -- 작업일 끝 (포함)
-DECLARE @machine nvarchar(50) = NULL;           -- 호기, 예: N'C05'
+DECLARE @machine nvarchar(50) = NULL;           -- 호기, 예: N'CPS05'
 DECLARE @product nvarchar(50) = NULL;           -- 제품코드, 예: N'2202020I10007'
 
 DECLARE @cols nvarchar(max) = STUFF((

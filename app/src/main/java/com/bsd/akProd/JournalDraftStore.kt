@@ -44,6 +44,8 @@ internal class JournalDraftStore(context: Context) {
 
     private fun parse(key: String, value: JSONObject): Draft? {
         val form = value.optJSONObject("form") ?: return null
+        // A draft from before the CPS and PBS codes.
+        form.optString("machine").let { if (it.isNotEmpty()) form.put("machine", MachineCode.current(it)) }
         return Draft(key, value.optLong("id").takeIf { it > 0 }, value.optString("source").ifBlank { null },
             form, value.optLong("savedAt"))
     }

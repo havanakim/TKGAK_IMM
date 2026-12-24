@@ -6,7 +6,7 @@
 --   JSON1         CP14 mono values  (was CP_mono.VALUES_JSON)
 --   JSON2         CP3 color values  (was CP_Colored.VALUES_JSON)
 --   JSON3         reserved for additional JSON values
---   DEVICE_CODE   사출기 호기 C01~C16 (was MACHINE_CODE)
+--   DEVICE_CODE   사출기 호기 CPS01~CPS16 (was MACHINE_CODE)
 --   ROUND_NO      차수 1,2,3… chosen with the 호기 (NULL for rows moved from the old tables)
 --   INSERT_AT     server time of the insert (was REGISTERED_AT)
 --   REG_DT        registration date YYYYMMDD, filled by the DB on insert (see also pc-condition-reg-dt.sql)
