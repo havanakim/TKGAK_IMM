@@ -962,9 +962,10 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
         // 이전값 saved with the journal (as shown on the entry form when it was saved) take precedence;
-        // journals saved before that was kept are looked up now, as before.
+        // journals saved before that was kept are looked up now. So are those saved as "none on AKEP": until 1.3.57
+        // only AKEP's own table was searched, not the journals of this app.
         val stored = form.optJSONObject(PREVIOUS_VALUES)
-        if (stored != null) {
+        if (stored != null && (stored.optBoolean("found") || stored.optString("origin") != "AKEP")) {
             val origin = stored.optString("origin").ifBlank { "AKEP" }
             if (stored.optBoolean("found")) {
                 previousStatus.text = "이전값 (저장 시 $origin) · ${
@@ -972,16 +973,17 @@ class CpvcJournalActivity : AppCompatActivity() {
                 } ${stored.optString("time")}"
                 showPrior(stored)
             } else {
-                previousStatus.text = "저장 시 $origin 에 이전 일지가 없었습니다."
+                previousStatus.text = "저장 시 ${origin}에 이전 일지가 없었습니다."
                 showPrior(null)
             }
         } else loadPrevious(
             form.optString("machine"),
             form.optString("date"),
+            form.optString("time"),
             form.optString("item"),
             form.optString("spec"),
             form.optString("requestId"),
-            entry.id,
+            { entry.uid },
             previousStatus,
             showValues = ::showPrior
         )
@@ -1155,16 +1157,17 @@ class CpvcJournalActivity : AppCompatActivity() {
             container.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         }
 
+    /** Shows the 이전값 of the same 호기·품목·규격 ([JournalPreviousLookup]) and reports a definite answer to [loaded]. */
     private fun loadPrevious(
         machine: String,
         date: String,
+        time: String,
         item: String,
         spec: String,
         requestId: String,
-        id: Long?,
+        uid: () -> String,
         notice: TextView,
-        akepOnly: Boolean = false,
-        loaded: (JSONObject?) -> Unit = {},
+        loaded: (JSONObject?, String) -> Unit = { _, _ -> },
         showValues: (JSONObject?) -> Unit
     ) {
         previousJob?.cancel()
@@ -1176,56 +1179,23 @@ class CpvcJournalActivity : AppCompatActivity() {
         notice.text = "이전값 조회 중…"
         previousJob = lifecycleScope.launch {
             delay(250)
-            if (akepOnly) {
-                // 등록·수정 화면: 이전값은 AKEP 서버(TB_CPVC_INJECTION_LOG)의 같은 호기·품목·규격 최근 기록만 씁니다.
-                val remote = withContext(Dispatchers.IO) {
-                    runCatching {
-                        JournalPreviousValues.fromAkep(
-                            machine, date, item, spec, requestId
-                        )
-                    }
-                }
-                if (remote.exceptionOrNull() is CancellationException) throw remote.exceptionOrNull()!!
-                val prior = remote.getOrNull()
-                notice.text = when {
-                    prior != null -> "이전값 (AKEP) · ${
-                        prior.optString("date").replace('-', '/')
-                    } ${prior.optString("time")}"
-
-                    remote.isFailure -> "AKEP 이전값 조회에 실패했습니다. 네트워크 연결을 확인하세요."
-                    else -> "AKEP에 같은 호기·품목·규격의 이전 일지가 없습니다."
-                }
-                // Only an answer from AKEP replaces the 이전값 kept with the journal; a failed lookup keeps it.
-                if (remote.isSuccess) loaded(prior)
-                showValues(prior)
-                return@launch
-            }
             try {
-                val (prior, origin, serverError) = withContext(Dispatchers.IO) {
-                    val local = store.previous(owner, machine, date, item, spec, id)
-                    val remote = if (machine in MachineNoPicker.numbers) {
-                        runCatching {
-                            JournalPreviousValues.fromAkep(
-                                machine, date, item, spec, requestId
-                            )
-                        }
-                    } else Result.success(null)
-                    val server = remote.getOrNull()
-                    fun timestamp(form: JSONObject) =
-                        form.optString("date") + " " + form.optString("time")
-                    if (server != null && (local == null || timestamp(server) > timestamp(local))) Triple(
-                        server, "AKEP", false
+                val (prior, origin, failed) = withContext(Dispatchers.IO) {
+                    JournalPreviousLookup.find(
+                        store, owner,
+                        JournalPreviousLookup.Query(machine, date, time, item, spec, uid(), requestId)
                     )
-                    else Triple(local, "기기 저장", remote.isFailure)
                 }
                 notice.text = when {
                     prior != null -> "이전값 ($origin) · ${
                         prior.optString("date").replace('-', '/')
-                    } ${prior.optString("time")}" + if (serverError) " · AKEP 조회 실패" else ""
+                    } ${prior.optString("time")}" + if (failed) " · 서버 일부 조회 실패" else ""
 
-                    serverError -> "AKEP 이전값 조회에 실패했습니다. 기기에 저장된 이전 일지가 없습니다."
+                    failed -> "이전값 조회에 실패했습니다. 네트워크 연결을 확인하세요."
                     else -> "같은 호기·품목·규격의 이전 일지가 없습니다."
                 }
+                // Only a definite answer replaces the 이전값 kept with the journal; a failed lookup keeps it.
+                if (prior != null || !failed) loaded(prior, origin)
                 showValues(prior)
             } catch (error: CancellationException) {
                 throw error
@@ -1549,7 +1519,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 type
             )
             edits[key] = view
-            if (key in listOf("date", "item", "spec")) lookupInputs += view
+            if (key in listOf("date", "time", "item", "spec")) lookupInputs += view
             fields[key] = {
                 val entered = view.text.toString().trim()
                 when {
@@ -1994,23 +1964,25 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
 
-        // AKEP 이전값 found for the current 호기·작성일·품목·규격, saved with the journal so 상세조회 shows the
+        // 이전값 found for the current 호기·작성일·시간·품목·규격, saved with the journal so 상세조회 shows the
         // same values later. Until a lookup answers (or when it fails) the journal keeps what it had.
         var previousSnapshot: JSONObject? = null
+        var previousOrigin = ""
         var previousKnown = false
         fun refreshPrevious() {
             previousKnown = false
             loadPrevious(
                 fields.getValue("machine")(),
                 fields.getValue("date")(),
+                fields.getValue("time")(),
                 fields.getValue("item")(),
                 fields.getValue("spec")(),
                 original.optString("requestId"),
-                id,
+                { id?.let(store::byId)?.uid.orEmpty() },
                 previousStatus,
-                akepOnly = true,
-                loaded = { prior ->
+                loaded = { prior, origin ->
                     previousSnapshot = prior
+                    previousOrigin = origin
                     previousKnown = true
                 },
                 showValues = ::showPrevious
@@ -2039,7 +2011,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (previousKnown) put(
                 PREVIOUS_VALUES,
                 (previousSnapshot?.let { JSONObject(it.toString()).put("found", true) }
-                    ?: JSONObject().put("found", false)).put("origin", "AKEP"))
+                    ?: JSONObject().put("found", false)).put("origin", previousOrigin))
             put("catalogItemSelected", catalogItemSelected)
             put("typedFields", JSONArray(typedKeys.sorted()))
             if (optString("writerName").isBlank()) put(
@@ -2402,7 +2374,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         private const val SET_POINTS = "setpoints"
         private val setPointColumns = TemperatureReader.keys.toSet()
 
-        /** Form key of the 이전값 shown while the journal was written: AKEP's date/time/cycle/measurements + found. */
+        /** Form key of the 이전값 shown while the journal was written: its date/time/cycle/measurements + found. */
         private const val PREVIOUS_VALUES = "previousValues"
 
         /**

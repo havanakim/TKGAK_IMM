@@ -58,6 +58,26 @@ internal object JournalServer {
             }
         }
 
+    /** The latest journal, any 사번's, that is an 이전값 for [query]; null when none or without the table. */
+    fun previous(query: JournalPreviousLookup.Query): JSONObject? = DBHelper.openConnection().use { c ->
+        if (!available(c)) return null
+        c.prepareStatement("""
+            SELECT TOP (1) j.FORM_JSON FROM dbo.$TABLE j
+            CROSS APPLY (SELECT ISNULL(TRY_CONVERT(time, NULLIF(LTRIM(RTRIM(JSON_VALUE(j.FORM_JSON, '$.time'))), N'')), '00:00') AS WORK_TIME) t
+            WHERE j.DELETED = 0 AND j.MACHINE_NO = ? AND j.JOURNAL_UID <> ?
+              AND (j.WORK_DATE < CONVERT(date, ?, 23) OR (j.WORK_DATE = CONVERT(date, ?, 23) AND t.WORK_TIME <= CONVERT(time, ?)))
+              AND LTRIM(RTRIM(JSON_VALUE(j.FORM_JSON, '$.item'))) = ? AND LTRIM(RTRIM(JSON_VALUE(j.FORM_JSON, '$.spec'))) = ?
+            ORDER BY j.WORK_DATE DESC, t.WORK_TIME DESC, j.UPDATED_AT DESC
+        """.trimIndent()).use { s ->
+            s.queryTimeout = 15
+            s.setString(1, query.machine); s.setString(2, query.uid)
+            s.setString(3, query.date); s.setString(4, query.date)
+            s.setString(5, JournalPreviousLookup.clockOr(query.time, "23:59"))
+            s.setString(6, query.item.trim()); s.setString(7, query.spec.trim())
+            s.executeQuery().use { r -> if (r.next()) JSONObject(r.getString(1)) else null }
+        }
+    }
+
     /** Capture ids the registrant has journals for on the server (any tablet); empty without the table. */
     fun registeredCaptureIds(owner: String): Set<String> = DBHelper.openConnection().use { c ->
         if (!available(c)) return emptySet()

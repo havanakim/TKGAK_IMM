@@ -135,21 +135,15 @@ internal class InjectionJournalStore(context: Context, name: String = "injection
         return checkNotNull(entry.source?.let { fromSource(owner, it) }) { "공정일지를 불러오지 못했습니다." }
     }
 
-    fun previous(owner: String, machine: String, date: String, item: String, spec: String,
-                 currentId: Long?): JSONObject? = readableDatabase.query(
-        "journal", arrayOf("form"),
-        if (currentId == null) "owner = ? AND machine = ? AND work_date <= ? AND deleted = 0"
-        else "owner = ? AND machine = ? AND work_date <= ? AND id < ? AND deleted = 0",
-        if (currentId == null) arrayOf(owner, machine, date) else arrayOf(owner, machine, date, currentId.toString()),
-        null, null, "work_date DESC, id DESC"
-    ).use { rows ->
-        while (rows.moveToNext()) {
-            val form = JSONObject(rows.getString(0))
-            if (form.optString("item").trim().equals(item, ignoreCase = true) &&
-                form.optString("spec").trim().equals(spec, ignoreCase = true)) return@use form
-        }
-        null
-    }
+    /**
+     * The latest journal of [owner] on this tablet that is an 이전값 for [query]; with [pendingOnly] only those the
+     * server does not have yet.
+     */
+    fun previous(owner: String, query: JournalPreviousLookup.Query, pendingOnly: Boolean): JSONObject? = query(
+        "owner = ? AND machine = ? AND work_date <= ? AND deleted = 0" + if (pendingOnly) " AND pending = 1" else "",
+        arrayOf(owner, query.machine, query.date)
+    ).filter { (it.uid.isBlank() || it.uid != query.uid) && JournalPreviousLookup.matches(query, it.form::optString) }
+        .maxByOrNull { JournalPreviousLookup.timestamp(it.form.optString("date"), it.form.optString("time")) }?.form
 
     private fun entry(rows: android.database.Cursor) = Entry(
         rows.getLong(0), rows.getString(1), JSONObject(rows.getString(2)), rows.getString(3),

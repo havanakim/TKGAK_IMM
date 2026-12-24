@@ -16,6 +16,8 @@ import java.sql.Connection
 object DbProbe {
     var sendSizes: List<Int>? = null
     var items = false
+    /** 이전값 lookups to run: "호기|작성일|시간|품목|규격", separated by ";". */
+    var previous: String? = null
     fun run(test: Instrumentation, target: Context) {
         val out = File(target.filesDir, "db-probe.txt").apply { writeText("") }
         fun line(text: String) = out.appendText(text + "\n")
@@ -30,6 +32,21 @@ object DbProbe {
         }
         val sizes = listOf(1_000, 10_000, 100_000, 1_000_000)
         try {
+            previous?.let { queries ->
+                val store = InjectionJournalStore(target)
+                for (one in queries.split(';')) {
+                    val (machine, date, time, item, spec) = one.split('|')
+                    step("이전값 $one") {
+                        val query = JournalPreviousLookup.Query(machine, date, time, item, spec, "", "")
+                        val (prior, origin, failed) = kotlinx.coroutines.runBlocking { JournalPreviousLookup.find(store, "", query) }
+                        val filled = prior?.optJSONObject("measurements")?.let { m -> m.keys().asSequence().count { m.optString(it).isNotBlank() } }
+                        "=> $origin failed=$failed ${prior?.optString("date")} ${prior?.optString("time")} C/T ${prior?.optString("cycle")} 값 $filled"
+                    }
+                }
+                line("DONE")
+                test.finish(Activity.RESULT_OK, Bundle().apply { putString("stream", out.readText()) })
+                return
+            }
             if (items) {
                 step("품목 목록 (JournalItemCatalog.load)") { JournalItemCatalog.load(target.assets).size }
                 step("품목 목록 다시") { JournalItemCatalog.load(target.assets).size }

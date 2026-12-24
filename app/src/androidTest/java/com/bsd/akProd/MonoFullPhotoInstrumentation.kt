@@ -29,7 +29,7 @@ class MonoFullPhotoInstrumentation: Instrumentation() {
         if(colored1119) { ColoredMeteringPhotoCheck.run(this,context,targetContext); return }
         if(coloredInjection) { ColoredMeteringPhotoCheck.run(this,context,targetContext,true); return }
         if(arguments?.getString("journal")=="true") { JournalStoreCheck.run(this,targetContext); return }
-        if(arguments?.getString("dbprobe")=="true") { DbProbe.items=arguments?.getString("items")=="true"; DbProbe.sendSizes=arguments?.getString("sizes")?.split(",")?.map { it.trim().toInt() }; DbProbe.run(this,targetContext); return }
+        if(arguments?.getString("dbprobe")=="true") { DbProbe.items=arguments?.getString("items")=="true"; DbProbe.previous=arguments?.getString("previous"); DbProbe.sendSizes=arguments?.getString("sizes")?.split(",")?.map { it.trim().toInt() }; DbProbe.run(this,targetContext); return }
         arguments?.getString("colored")?.let { ColoredPhotoCheck.run(this,context,targetContext,it); return }
         arguments?.getString("temperature")?.let { TemperaturePhotoCheck.run(this,context,targetContext,it); return }
         arguments?.getString("variants")?.let { P02Variants.run(this,context,targetContext,it); return }
