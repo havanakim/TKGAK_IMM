@@ -1,123 +1,130 @@
 package com.bsd.akProd
 
-import android.app.Activity
+import android.os.Bundle
+import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 사출기 호기 (C01~C16) chooser for the CP registration screens. There is deliberately no default:
- * every new registration starts unselected so the operator must pick the machine before adding photos.
+ * 사출기 호기 (C01~C16) and today's 차수 of a CP registration screen. Opened from the 공정일지 form the 호기 is
+ * [given] and neither is shown; without it (HMI 데이타 추출 from the 추출자료 list) only the 호기 is chosen here, with
+ * no default. The 차수 is always numbered automatically ([CaptureSaveRepository.nextRound] for [column]) and never shown.
  */
-class MachineNoPicker(private val activity: Activity, viewId: Int, prefix: String = "C") {
+class MachineNoPicker(
+    private val activity: AppCompatActivity,
+    viewId: Int,
+    prefix: String = "C",
+    given: String?,
+    state: Bundle?,
+    private val column: () -> String
+) {
     companion object {
         /** CP 사출기 C01~C16. */
         val numbers = numbers("C")
         /** PB 사출기 P01~P16. */
         val pbNumbers = numbers("P")
         fun numbers(prefix: String) = (1..16).map { "$prefix%02d".format(it) }
+        private const val MACHINE = "machineNo"
+        private const val ROUND = "roundNo"
     }
 
     private val numbers = numbers(prefix)
+    private val given = given?.takeIf { it in numbers }
+
+    /** Whether the operator has to choose the 호기, so [spinner] belongs on the screen. */
+    val visible = this.given == null
 
     val spinner = Spinner(activity).apply {
         id = viewId
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, listOf("사출기 호기 선택") + numbers)
     }
 
-    var value: String?
-        get() = spinner.selectedItemPosition.takeIf { it > 0 }?.let { numbers[it - 1] }
-        set(number) {
-            // Set by the screen (a restored draft or a reset), not chosen by the operator: keep the 차수 as it is.
-            handled = number
-            spinner.setSelection(number?.let { numbers.indexOf(it) + 1 }?.takeIf { it > 0 } ?: 0)
-        }
+    var value: String? = null
+        private set
 
-    private var handled: String? = null
+    /** 차수 of this registration; null until the server has answered. */
+    var round: Int? = null
+        private set
 
-    /** Chooses [number] as if the operator had, so [autoRound] assigns its 차수. Unknown numbers are ignored. */
-    fun choose(number: String) {
-        val position = numbers.indexOf(number) + 1
-        if (position > 0) spinner.setSelection(position)
-    }
+    private var lookup: Job? = null
+    private var waiting: (() -> Unit)? = null
 
-    fun clear() {
-        value = null
-    }
-
-    /**
-     * When the operator chooses a 호기, fills [round] with its next 차수 for today
-     * ([CaptureSaveRepository.nextRound] for the screen's [column]). The 차수 can still be changed by hand.
-     */
-    fun autoRound(round: RoundNoPicker, column: () -> String) {
-        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?,
-                                        position: Int, id: Long) {
-                val chosen = value
-                if (chosen == handled) return
-                handled = chosen
-                round.value = null
-                if (chosen == null) return
-                val owner = activity as? androidx.appcompat.app.AppCompatActivity ?: return
-                val target = column()
-                owner.lifecycleScope.launch {
-                    val next = withContext(Dispatchers.IO) {
-                        runCatching { CaptureSaveRepository.nextRound(chosen, target) }
-                    }
-                    if (value != chosen) return@launch
-                    next.onSuccess {
-                        round.value = it
-                        Toast.makeText(activity, "$chosen 오늘 ${it}차로 지정했습니다.", Toast.LENGTH_SHORT).show()
-                    }.onFailure {
-                        Toast.makeText(activity, "차수를 불러오지 못했습니다. 직접 선택하세요.", Toast.LENGTH_LONG).show()
-                    }
-                }
+    init {
+        value = state?.getString(MACHINE) ?: this.given
+        round = state?.getInt(ROUND)?.takeIf { it > 0 }
+        spinner.setSelection(value?.let { numbers.indexOf(it) + 1 } ?: 0)
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val chosen = if (position > 0) numbers[position - 1] else null
+                if (chosen != value) assign(chosen)
             }
 
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        if (value != null && round == null) assign(value)
+    }
+
+    /** Makes [machine] the 호기 and asks the server for its next 차수. */
+    private fun assign(machine: String?) {
+        lookup?.cancel()
+        value = machine
+        round = null
+        if (machine == null) {
+            waiting = null
+            return
+        }
+        lookup = activity.lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching { CaptureSaveRepository.nextRound(machine, column()) }
+            }
+            val then = waiting
+            waiting = null
+            next.onSuccess {
+                round = it
+                then?.invoke()
+            }.onFailure {
+                CaptureDbLog.write("next round failed ${it.javaClass.simpleName}: ${it.message}")
+                // Asked again by the next touch on a button; only somebody waiting for it has to know.
+                if (then != null) Toast.makeText(
+                    activity, "서버에서 등록 번호를 받지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.", Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
-    /** True when a machine is chosen; otherwise tells the operator and opens the list. */
-    fun ensureSelected(): Boolean {
-        if (value != null) return true
-        Toast.makeText(activity, "사출기 호기를 먼저 선택하세요.", Toast.LENGTH_LONG).show()
-        spinner.requestFocus(); spinner.performClick()
-        return false
-    }
-}
-
-/**
- * 차수 (1차, 2차, 3차 …, increasing), filled in from the 사출기 호기 by [MachineNoPicker.autoRound]. It has no
- * default, so every new registration must pick it before adding photos.
- */
-class RoundNoPicker(private val activity: Activity, viewId: Int) {
-    companion object {
-        const val MAX = 30
-        val rounds = (1..MAX).toList()
+    /** Runs [action] once 호기 and 차수 are known: now, after the 차수 arrives, or not at all without a 호기. */
+    fun whenReady(action: () -> Unit) {
+        val machine = value
+        if (machine == null) {
+            Toast.makeText(activity, "사출기 호기를 먼저 선택하세요.", Toast.LENGTH_LONG).show()
+            spinner.requestFocus(); spinner.performClick()
+            return
+        }
+        if (round != null) {
+            action()
+            return
+        }
+        waiting = action
+        if (lookup?.isActive != true) assign(machine)
     }
 
-    val spinner = Spinner(activity).apply {
-        id = viewId
-        adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, listOf("차수 선택") + rounds.map { "${it}차" })
+    /** A new registration on the same screen: the [given] 호기 again with a new 차수, otherwise to be chosen anew. */
+    fun restart() {
+        waiting = null
+        assign(given)
+        spinner.setSelection(given?.let { numbers.indexOf(it) + 1 } ?: 0)
     }
 
-    var value: Int?
-        get() = spinner.selectedItemPosition.takeIf { it > 0 }?.let { rounds[it - 1] }
-        set(round) = spinner.setSelection(round?.takeIf { it in 1..MAX } ?: 0)
-
-    fun clear() {
-        value = null
-    }
-
-    fun ensureSelected(): Boolean {
-        if (value != null) return true
-        Toast.makeText(activity, "차수를 먼저 선택하세요.", Toast.LENGTH_LONG).show()
-        spinner.requestFocus(); spinner.performClick()
-        return false
+    fun save(out: Bundle) {
+        out.putString(MACHINE, value)
+        out.putInt(ROUND, round ?: 0)
     }
 }

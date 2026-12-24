@@ -82,11 +82,9 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
         })
-        val machine = intent.getStringExtra(CpvcJournalActivity.MACHINE_NO).orEmpty()
         panel.addView(TextView(this).apply {
-            text = listOfNotNull(machine.takeIf(String::isNotBlank)?.let { "${it}호기" },
-                if (color) "컬러 HMI 온도 화면: 현재온도 줄(Nozzle·H4~H1·Oil 위)을 읽습니다. Oil → 유온온도"
-                else "현대 온도 설정 화면: 히터 현재·설정 온도와 작동유 현재 온도를 읽습니다. 작동유 → 유온온도").joinToString(" · ")
+            text = if (color) "컬러 HMI 온도 화면: 현재온도 줄(Nozzle·H4~H1·Oil 위)을 읽습니다. Oil → 유온온도"
+                else "현대 온도 설정 화면: 히터 현재·설정 온도와 작동유 현재 온도를 읽습니다. 작동유 → 유온온도"
             textSize = 14f
             setPadding(0, dp(4), 0, dp(8))
         })

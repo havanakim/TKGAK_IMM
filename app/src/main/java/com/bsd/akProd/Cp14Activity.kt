@@ -90,7 +90,6 @@ class Cp14Activity : AppCompatActivity() {
     private var changingPage = false
     private lateinit var pageSelector: Spinner
     private lateinit var machine: MachineNoPicker
-    private lateinit var round: RoundNoPicker
     private lateinit var pageDescription: TextView
     private val groupViews = linkedMapOf<String, List<android.view.View>>()
     private fun activeLabels() = Cp14TableReader.labelsFor(recordPage)
@@ -108,7 +107,7 @@ class Cp14Activity : AppCompatActivity() {
         timeZone = TimeZone.getDefault()
     }.format(Date())
 
-    // Fixed literal view ids (21000+, 22000+, 23000, 23500·23501) let Android restore the inputs after recreation.
+    // Fixed literal view ids (21000+, 22000+, 23000, 23500) let Android restore the inputs after recreation.
     @SuppressLint("ResourceType")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -145,17 +144,13 @@ class Cp14Activity : AppCompatActivity() {
             )
         }
         body.addView(pageSelector); editing.add(pageSelector)
-        label("사출기 호기 · 차수")
-        machine = MachineNoPicker(this, 23500, if (pbMenu) "P" else "C").also { picker ->
-            round = RoundNoPicker(this, 23501)
-            body.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(picker.spinner, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(round.spinner, LinearLayout.LayoutParams(0, -2, 1f))
-            }, LinearLayout.LayoutParams(-1, -2))
-            editing.add(picker.spinner); editing.add(round.spinner)
-            picker.autoRound(round) { Cp14Repository.targetOf(menu).jsonColumn }
-            intent.getStringExtra(CpvcJournalActivity.MACHINE_NO)?.let(picker::choose)
+        // 호기 comes with the 공정일지 form and 차수 from the server; the 호기 is asked for only when it is unknown.
+        machine = MachineNoPicker(this, 23500, if (pbMenu) "P" else "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state) {
+            Cp14Repository.targetOf(menu).jsonColumn
+        }
+        if (machine.visible) {
+            label("사출기 호기")
+            body.addView(machine.spinner, LinearLayout.LayoutParams(-1, -2)); editing.add(machine.spinner)
         }
         pageSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -173,7 +168,7 @@ class Cp14Activity : AppCompatActivity() {
         }
         // Photo buttons as on the 온도 screen: 촬영 and 사진 선택 side by side (up to 5 photos per capture).
         actionRow("촬영" to {
-            if (canEdit() && machine.ensureSelected() && round.ensureSelected()) {
+            if (canEdit()) machine.whenReady {
                 if (ContextCompat.checkSelfPermission(
                         this,
                         Manifest.permission.CAMERA
@@ -181,7 +176,7 @@ class Cp14Activity : AppCompatActivity() {
                 ) launchCamera()
                 else permission.launch(Manifest.permission.CAMERA)
             }
-        }, "사진 선택" to { if (canEdit() && machine.ensureSelected() && round.ensureSelected()) gallery.launch("image/*") })
+        }, "사진 선택" to { if (canEdit()) machine.whenReady { gallery.launch("image/*") } })
         photoSelector = Spinner(this)
         registrationLayout.addPhotoSelector(photoSelector)
         photoSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -648,6 +643,9 @@ class Cp14Activity : AppCompatActivity() {
         if (saved) {
             message("등록 완료된 건입니다. 새 건은 화면을 닫고 다시 여세요."); return
         }
+        if (machine.round == null) {
+            machine.whenReady { save() }; return
+        }
         val user = intent.getStringExtra("empNo").orEmpty()
         val keys = entryKeys()
         val values =
@@ -659,7 +657,6 @@ class Cp14Activity : AppCompatActivity() {
         try {
             require(user.isNotBlank()) { "다시 로그인하세요." }
             require(machine.value != null) { "사출기 호기를 선택하세요." }
-            require(round.value != null) { "차수를 선택하세요." }
             Cp14TableReader.validatePage(ocrValues, recordPage)
             storedManual = if (pbMenu) PbJournal.values(recordPage, manualValues) else emptyMap()
         } catch (e: Exception) {
@@ -679,14 +676,14 @@ class Cp14Activity : AppCompatActivity() {
         }
         val sourcePreviews = photos.map { it.file }
         val payload =
-            JSONObject().put("HMI", Cp14Repository.hmiOf(menu)).put("MACHINE", machine.value).put("ROUND", round.value)
+            JSONObject().put("HMI", Cp14Repository.hmiOf(menu)).put("MACHINE", machine.value).put("ROUND", machine.round)
                 .put("CAPTURED_AT", capturedAt).put("FIELDS", storedFields)
         if (sourcePreviews.any { CaptureOriginals.originalFor(it).isFile }) payload.put(CaptureOriginals.KEY, requestId)
         if (recordPage != Cp14TableReader.LEGACY) payload.put("SCREEN_TYPE", recordPage)
         val data = payload.toString()
         val draft = JSONObject().put("requestId", requestId).put("capturedAt", capturedAt)
             .put("values", JSONObject(values)).put("absent", JSONArray(absentKeys.toList()))
-            .put("photos", photosJson()).put("page", recordPage).put("machineNo", machine.value).put("roundNo", round.value)
+            .put("photos", photosJson()).put("page", recordPage).put("machineNo", machine.value).put("roundNo", machine.round)
         val savedRequestId = requestId
         val savedCapturedAt = capturedAt
         val draftText = draft.toString()
@@ -800,7 +797,7 @@ class Cp14Activity : AppCompatActivity() {
         if (recordPage == Cp14TableReader.LEGACY) recordPage = Cp14TableReader.INJECTION
         restoring = true
         pageFields.values.flatMap { it.values }.forEach { it.setText(""); it.error = null }
-        machine.clear(); round.clear()
+        machine.restart()
         absent.values.forEach { it.isChecked = false }
         photos.clear(); pending = false; saved = false; capturedAt = ""; cameraUri =
             null; requestId = UUID.randomUUID().toString()
@@ -810,6 +807,7 @@ class Cp14Activity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(out: Bundle) {
+        machine.save(out)
         out.putString("requestId", requestId); out.putString("capturedAt", capturedAt)
         out.putString("recordPage", recordPage)
         out.putString("cameraUri", cameraUri?.toString()); out.putBoolean(
