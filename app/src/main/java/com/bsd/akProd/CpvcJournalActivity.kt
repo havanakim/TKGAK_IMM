@@ -725,7 +725,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         val local = store.list(owner, day, machine)
         val server = runCatching { JournalServer.search(day, machine) }
             .onFailure { CaptureDbLog.write("journal list from server failed ${it.javaClass.simpleName}: ${it.message}") }
-            .getOrNull() ?: return local to false
+            .getOrNull() ?: return local.sortedWith(listOrder) to false
         val unsent = store.unsent()
         val unsentIds = unsent.map { it.entry.uid }.toSet()
         val localById = local.associateBy { it.uid }
@@ -733,9 +733,15 @@ class CpvcJournalActivity : AppCompatActivity() {
             (machine.isEmpty() || form.optString("machine") == machine)
         val rows = server.filter { it.uid !in unsentIds }.map { localById[it.uid] ?: it } +
             unsent.filter { !it.deleted && matches(it.entry.form) }.map { it.entry }
-        return rows.sortedWith(compareByDescending<InjectionJournalStore.Entry> { it.form.optString("date") }
-            .thenByDescending { it.form.optString("time") }) to true
+        return rows.sortedWith(listOrder) to true
     }
+
+    /** 조회 목록 순서: 호기, 생산일자(측정일), 측정시간 오름차순. 시간이 없는 일지는 그 날짜의 맨 뒤. */
+    private val listOrder = compareBy<InjectionJournalStore.Entry>(
+        { it.form.optString("machine").trim() },
+        { it.form.optString("date") },
+        { it.form.optString("time").trim().ifEmpty { "99:99" }.padStart(5, '0') }
+    )
 
     private fun productionDate(form: JSONObject) =
         ProductionDay.of(form.optString("date"), form.optString("time"))
