@@ -11,20 +11,22 @@ import org.junit.Test
 
 class CaptureSaveRepositoryTest {
     private val time="2026-11-17T09:00:00.000"
-    private val payload="{\"MACHINE\":\"C07\",\"ROUND\":3,\"FIELDS\":{\"pressure\":\"10\"}}"
+    private val payload="{\"MACHINE\":\"C07\",\"FIELDS\":{\"pressure\":\"10\"}}"
+    private fun stored(round: Int)="{\"MACHINE\":\"C07\",\"ROUND\":$round,\"FIELDS\":{\"pressure\":\"10\"}}"
 
     private class Database {
         var failInsert=false
         var nextId=41L
-        var existing: Long?=null
+        /** REQUEST_ID, ROUND_NO, USER_ID, DAY, FILLED, FILLED_AT of the 호기's one stored row. */
+        var existing: List<Any?>?=null
         var commits=0; var rollbacks=0; var inserts=0; var updates=0
         val queries=mutableListOf<String>()
         val binds=mutableListOf<Any?>()
-        private fun result(values: List<Any>?): ResultSet {
+        private fun result(values: List<Any?>?): ResultSet {
             var visited=false
             return proxy(ResultSet::class.java) { method,args -> when(method) {
                 "next" -> if(visited || values==null) false else { visited=true; true }
-                "getString" -> values!![(args!![0] as Int)-1].toString()
+                "getString" -> values!![(args!![0] as Int)-1]?.toString()
                 "getInt" -> values!![(args!![0] as Int)-1] as Int
                 "getLong" -> values!![(args!![0] as Int)-1] as Long
                 "getObject" -> values!![(args!![0] as Int)-1]
@@ -49,7 +51,7 @@ class CaptureSaveRepositoryTest {
                     when {
                         query.contains("@@SPID") -> result(listOf(73))
                         query.contains("OBJECT_ID") -> result(listOf(123))
-                        query.contains("UPDLOCK") -> result(existing?.let { listOf(it) })
+                        query.contains("UPDLOCK") -> result(existing)
                         query.contains("INSERT INTO") -> {
                             if(!query.contains("INSERT_AT")) throw SQLException("INSERT_AT cannot be NULL","23000",515)
                             if(failInsert) throw SQLException("The query has timed out.","HYT00",-2)
@@ -90,34 +92,37 @@ class CaptureSaveRepositoryTest {
             assertTrue(insert.contains("OUTPUT INSERTED.REQUEST_ID"))
             // REQUEST_ID comes from the sequence; the device UUID and payload hash are not stored.
             assertFalse(insert.contains("PAYLOAD_SHA256") || insert.contains("(REQUEST_ID"))
-            // The same day/호기/차수 lookup found nothing, then the insert.
-            assertEquals(listOf("C07",3,"2026-11-17","2026-11-17","C07",3,"user",time,payload),db.binds)
+            // No row of the 호기 yet: the first 차수, also written into the JSON.
+            assertEquals(listOf("C07","2026-11-17","2026-11-17","C07",1,"user",time,stored(1)),db.binds)
             assertFalse(db.queries.any { it.contains("_PHOTO") || it.contains(".WRITE") })
         }
     }
 
-    @Test fun laterSaveUpdatesOnlyItsJsonColumnOfSameDayDeviceRoundRow() {
+    @Test fun secondScreenUpdatesOnlyItsJsonColumnOfTheOwnRow() {
         targets.forEach { (target,column) ->
-            val db=Database().apply { existing=7L }
-            val id=CaptureSaveRepository.save(target,"id","other-user",time,payload,connect=db::connection)
-            assertEquals(7L,id)
+            val db=Database().apply { existing=listOf(7L,3,"user","2026-11-17",0,null) }
+            assertEquals(7L,CaptureSaveRepository.save(target,"id","user",time,payload,connect=db::connection))
             assertEquals(0,db.inserts); assertEquals(1,db.updates); assertEquals(1,db.commits)
-            val lookup=db.queries.single { it.contains("UPDLOCK") }
-            assertTrue(lookup.contains("WHERE DEVICE_CODE=? AND ROUND_NO=?"))
-            assertTrue(lookup.contains("CAPTURED_AT>=CONVERT(datetime2,?,126) AND CAPTURED_AT<DATEADD(day,1,CONVERT(datetime2,?,126))"))
-            assertTrue(lookup.contains("ORDER BY REQUEST_ID DESC"))
-            // Only the JSON column changes: not the user, capture time or insert time.
             assertEquals("UPDATE [dbo].[TB_PC_CONDITION] SET $column=? WHERE REQUEST_ID=?",db.queries.single { it.startsWith("UPDATE") })
-            assertEquals(listOf("C07",3,"2026-11-17","2026-11-17",payload,7L),db.binds)
+            assertEquals(listOf("C07","2026-11-17","2026-11-17",stored(3),7L),db.binds)
         }
     }
 
-    @Test fun draftWithoutRoundStoresNullRound() {
+    @Test fun anotherWorkersRowIsLeftAlone() {
+        targets.forEach { (target,_) ->
+            val db=Database().apply { existing=listOf(7L,3,"other","2026-11-17",0,null) }
+            assertEquals(42L,CaptureSaveRepository.save(target,"id","user",time,payload,connect=db::connection))
+            assertEquals(1,db.inserts); assertEquals(0,db.updates)
+            assertEquals(stored(4),db.binds.last())
+        }
+    }
+
+    @Test fun draftWithoutMachineStoresNullRound() {
         for(target in CaptureSaveRepository.Target.entries) {
-            val db=Database().apply { existing=7L }
-            CaptureSaveRepository.save(target,"id","user",time,"{\"MACHINE\":\"C02\"}",connect=db::connection)
-            // Without a 차수 there is nothing to match, so the save inserts.
-            assertEquals(listOf("C02",null,"user",time,"{\"MACHINE\":\"C02\"}"),db.binds)
+            val db=Database().apply { existing=listOf(7L,3,"user","2026-11-17",0,null) }
+            CaptureSaveRepository.save(target,"id","user",time,"{\"FIELDS\":{}}",connect=db::connection)
+            // Without a 호기 there is nothing to match, so the save inserts.
+            assertEquals(listOf(target.machine,null,"user",time,"{\"FIELDS\":{}}"),db.binds)
             assertEquals(1,db.inserts); assertEquals(0,db.updates)
         }
     }
@@ -131,12 +136,12 @@ class CaptureSaveRepositoryTest {
         assertNull(CaptureSaveRepository.deviceLabel("CP14",2))
     }
 
-    @Test fun lookupIsBySameDayDeviceAndRoundOnly() {
+    @Test fun lookupLocksTheRowsOfTheMachine() {
         val db=Database()
         CaptureSaveRepository.save(CaptureSaveRepository.Target.MONO,"id","user",time,payload,connect=db::connection)
-        val lookup=db.queries.single { it.contains("UPDLOCK") }
-        // No JSON or menu condition: any row of the same date, 호기 and 차수 is the one to update.
-        assertFalse(lookup.contains("JSON"))
+        val lookup=db.queries.single { it.contains("UPDLOCK,HOLDLOCK") }
+        assertTrue(lookup.contains("WHERE DEVICE_CODE=?"))
+        assertTrue(lookup.contains("CASE WHEN JSON1 IS NULL"))
         assertEquals(Cp3TableReader.INJECTION,Cp3TableReader.pageOf(null))
     }
 

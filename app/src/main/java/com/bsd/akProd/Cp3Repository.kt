@@ -22,12 +22,13 @@ object Cp3Repository {
     }
 
     /**
-     * [hmiColor] is the 사출/보압(color) screen (JSON1); 계량·흘림방지(color) is JSON2. A row of the same
-     * day, 호기 and 차수 is updated in that column instead of inserting; returns the REQUEST_ID written.
+     * [hmiColor] is the 사출/보압(color) screen (JSON1); 계량·흘림방지(color) is JSON2. [journalCapture]
+     * decides the row and 차수, see [RoundAssignment.place]; returns the REQUEST_ID written.
      */
     fun save(
         hmiColor: Boolean,
         requestId: String, user: String, capturedAt: String, json: String,
+        journalCapture: String? = null,
         onStage: (String) -> Unit = {}
     ): Long = CaptureSaveRepository.save(
         if (hmiColor) CaptureSaveRepository.Target.COLORED_HMI else CaptureSaveRepository.Target.COLORED,
@@ -35,6 +36,7 @@ object Cp3Repository {
         user,
         capturedAt,
         json,
+        journalCapture,
         onStage,
         trace = CaptureDbLog::write
     )

@@ -99,17 +99,15 @@ open class Cp3Activity : AppCompatActivity() {
         label("전체 사진 또는 좌측/우측 확대 사진을 추가하면 같은 건에 값을 모읍니다. 동일 시점의 설정 화면만 함께 등록하세요.")
         label(if(recordPage==Cp3TableReader.METERING) "계량 1→2→3→4→5: 압력·속도·위치·배압 / 흘림방지1·2: 압력·속도·위치. 표시 없는 배압은 입력할 수 없습니다."
             else "보압 3→2→1: 압력·속도·시간 / 사출 5→4→3→2→1: 압력·속도·시간·위치")
-        // 호기 comes with the 공정일지 form and 차수 from the server; the 호기 is asked for only when it is unknown.
-        machine = MachineNoPicker(this, 23500, "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state) {
-            (if (recordPage == Cp3TableReader.INJECTION) CaptureSaveRepository.Target.COLORED_HMI else CaptureSaveRepository.Target.COLORED).jsonColumn
-        }
+        // 호기 comes with the 공정일지 form; it is asked for only when unknown. The 차수 is numbered by the save itself.
+        machine = MachineNoPicker(this, 23500, "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
         if (machine.visible) {
             label("사출기 호기")
             body.addView(machine.spinner, LinearLayout.LayoutParams(-1, -2)); editing.add(machine.spinner)
         }
         // Photo buttons as on the 온도 screen: 촬영 and 사진 선택 side by side (up to 5 photos per capture).
         actionRow("촬영" to {
-            if (canEdit()) machine.whenReady {
+            if (canEdit() && machine.ensureChosen()) {
                 if (ContextCompat.checkSelfPermission(
                         this,
                         Manifest.permission.CAMERA
@@ -117,7 +115,7 @@ open class Cp3Activity : AppCompatActivity() {
                 ) launchCamera()
                 else permission.launch(Manifest.permission.CAMERA)
             }
-        }, "사진 선택" to { if (canEdit()) machine.whenReady { gallery.launch("image/*") } })
+        }, "사진 선택" to { if (canEdit() && machine.ensureChosen()) gallery.launch("image/*") })
         photoSelector = Spinner(this)
         registrationLayout.addPhotoSelector(photoSelector)
         photoSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -584,9 +582,6 @@ open class Cp3Activity : AppCompatActivity() {
         if (saved) {
             message("등록 완료된 건입니다. 새 건은 화면을 닫고 다시 여세요."); return
         }
-        if (machine.round == null) {
-            machine.whenReady { save() }; return
-        }
         val user = intent.getStringExtra("empNo").orEmpty()
         val values = fields.mapValues { it.value.text.toString().trim() }
         val absentKeys = absent.filterValues { it.isChecked }.keys
@@ -613,15 +608,16 @@ open class Cp3Activity : AppCompatActivity() {
         // Both color menus (사출/보압 JSON1, 계량/흘림방지 JSON2): "HMI":"C" first, without SCREEN and NOT_DISPLAYED.
         val sourcePreviews = photos.map { it.file }
         val data = JSONObject().apply {
-            put("HMI", CaptureSaveRepository.HMI_COLOR).put("MACHINE", machine.value).put("ROUND", machine.round)
+            put("HMI", CaptureSaveRepository.HMI_COLOR).put("MACHINE", machine.value)
             put("SCREEN_TYPE", recordPage)
             if (sourcePreviews.any { CaptureOriginals.originalFor(it).isFile }) put(CaptureOriginals.KEY, requestId)
             put("CAPTURED_AT", capturedAt).put("FIELDS", storedFields)
         }.toString()
         val draft = JSONObject().put("requestId", requestId).put("capturedAt", capturedAt)
             .put("values", JSONObject(values)).put("absent", JSONArray(absentKeys.toList()))
-            .put("photos", photosJson()).put("machineNo", machine.value).put("roundNo", machine.round)
+            .put("photos", photosJson()).put("machineNo", machine.value)
         val savedRequestId = requestId
+        val journalCapture = intent.getStringExtra(CpvcJournalActivity.JOURNAL_CAPTURE)
         val savedCapturedAt = capturedAt
         val draftText = draft.toString()
         val pendingPrefs = getSharedPreferences("cp3_pending", MODE_PRIVATE)
@@ -648,7 +644,8 @@ open class Cp3Activity : AppCompatActivity() {
                         savedRequestId,
                         user,
                         savedCapturedAt,
-                        data
+                        data,
+                        journalCapture
                     ) { task.phase.set(it) }.toString())
                 }
                 work = task

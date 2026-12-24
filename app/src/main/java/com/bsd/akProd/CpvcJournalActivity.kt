@@ -1040,9 +1040,9 @@ class CpvcJournalActivity : AppCompatActivity() {
     /** Puts a compact button at the right end of the screen title row. */
     /**
      * The CP HMI capture menus (moved here from the main menu; PB stays there): registration when [history] is
-     * false, otherwise their saved-data lists. Coming back refreshes the pending list.
+     * false, otherwise their saved-data lists. [journalCapture] is the capture the open form already holds. Coming back refreshes the pending list.
      */
-    private fun hmiMenu(history: Boolean, machine: String = "") {
+    private fun hmiMenu(history: Boolean, machine: String = "", journalCapture: String = "") {
         // Top row 컬러, bottom row 모노; each row 사출 → 계량 → 온도.
         val color = listOf(
             Triple(
@@ -1106,7 +1106,10 @@ class CpvcJournalActivity : AppCompatActivity() {
                             putExtra("empName", intent.getStringExtra("empName").orEmpty())
                             putExtra("fromMenu", history)
                             putExtra(FROM_JOURNAL, true)
-                            if (machine.isNotBlank()) putExtra(MACHINE_NO, machine)
+                            if (machine.isNotBlank()) {
+                                putExtra(MACHINE_NO, machine)
+                                putExtra(JOURNAL_CAPTURE, journalCapture)
+                            }
                             putExtra("screenType", screenType)
                         })
                     }
@@ -1746,12 +1749,14 @@ class CpvcJournalActivity : AppCompatActivity() {
         // HMI sits right of 품목 선택 in its own color; it opens a CP capture screen and this form stays as it is
         // and is shown again on return.
         compactButton("HMI", itemLine) {
-            // The capture screen opens with this 호기 chosen and its next 차수 filled in.
+            // The capture screen opens with this 호기 chosen; 사출 and 계량 of this form share a 차수.
             val chosen = fields.getValue("machine")()
             if (chosen !in machines) {
                 status.text = "사출기 호기를 먼저 선택하세요."
                 machineSelector.performClick()
-            } else hmiMenu(history = false, machine = chosen)
+            } else hmiMenu(
+                history = false, machine = chosen, journalCapture = original.optString("requestId")
+            )
         }.apply {
             backgroundTintList = ColorStateList.valueOf(JournalEntrySheet.HMIINK)
             setTextColor(Color.WHITE)
@@ -2368,8 +2373,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         /** Set when a CP capture or history screen was opened from the 공정일지 등록 screen, so it returns there. */
         const val FROM_JOURNAL = "fromJournal"
 
-        /** 사출기 호기 the CP capture screen starts with; its 차수 is then assigned automatically. */
+        /** 사출기 호기 the CP capture screen starts with. */
         const val MACHINE_NO = "machineNo"
+        /** REQUEST_ID the open form already took values from, blank if none; see [RoundAssignment.place]. */
+        const val JOURNAL_CAPTURE = "journalCapture"
 
         /** REQUEST_ID a CP capture screen returns to the 공정일지 screen after saving. */
         const val CAPTURE_REQUEST_ID = "captureRequestId"

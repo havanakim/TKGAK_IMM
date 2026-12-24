@@ -36,8 +36,8 @@ object Cp14Repository {
      * otherwise a row is inserted. Returns the REQUEST_ID written.
      */
     fun save(menu: String,requestId: String,user: String,capturedAt: String,json: String,
-             onStage: (String) -> Unit = {}): Long =
-        CaptureSaveRepository.save(targetOf(menu),requestId,user,capturedAt,json,onStage,trace=CaptureDbLog::write)
+             journalCapture: String? = null, onStage: (String) -> Unit = {}): Long =
+        CaptureSaveRepository.save(targetOf(menu),requestId,user,capturedAt,json,journalCapture,onStage,trace=CaptureDbLog::write)
 
     /** Removes the history's screen values from the user's selected records; returns the number changed. */
     fun delete(user: String,ids: Collection<String>,screenType: String): Int =

@@ -12,8 +12,8 @@ import java.sql.SQLException
  * | 사출/보압(mono) (CP_mono), 사출/보압(color), PB 사출/보압 | JSON1  |
  * | 계량/배압(m), 계량/흘림방지(c), PB 계량/배압               | JSON2  |
  *
- * Each save first looks for a row with the same CAPTURED_AT date, 호기 (DEVICE_CODE) and 차수 (ROUND_NO).
- * Only when there is none does it insert; otherwise it updates that row's JSON column only.
+ * Each save picks its row and 차수 (ROUND_NO) on the server, see [RoundAssignment]: it updates that row's JSON
+ * column only, or inserts a new row with the 호기's next 차수 of that date.
  * Mono and color are told apart by the 호기 itself, not by the JSON.
  */
 internal object CaptureSaveRepository {
@@ -65,11 +65,13 @@ internal object CaptureSaveRepository {
     }
 
     /**
-     * Saves the values and returns the REQUEST_ID of the row written: the existing row of the same day, 호기 and
-     * 차수 whose [Target.jsonColumn] was updated, or a new row. [id] is the device-side request key, for tracing only.
+     * Saves the values and returns the REQUEST_ID of the row written. The 차수 is decided here, with the 호기's rows
+     * locked, and written into the JSON; [journalCapture] is described at [RoundAssignment.place]. [id] is the
+     * device-side request key, for tracing only.
      */
     fun save(
         target: Target, id: String, user: String, capturedAt: String, json: String,
+        journalCapture: String? = null,
         onStage: (String) -> Unit = {},
         connect: () -> Connection = { DBHelper.openConnection(directCapture = true) },
         trace: (String) -> Unit = {}
@@ -103,19 +105,21 @@ internal object CaptureSaveRepository {
                     }
                     // DEVICE_CODE holds the 사출기 호기 (C01~C16) chosen on the registration screen, the same
                     // value as the JSON "MACHINE". A request drafted before the picker keeps the menu code.
-                    // ROUND_NO is the 차수 (JSON "ROUND"); a request drafted before the round picker stores NULL.
-                    val deviceCode = machineNo(json) ?: target.machine
-                    val round = roundNo(json)
-                    val existing = if (round != null) {
-                        stage("같은 날·호기·차수 자료를 확인하는 중")
-                        sameDayRow(c, deviceCode, round, capturedAt)
-                    } else null
+                    val machine = machineNo(json)
+                    val deviceCode = machine ?: target.machine
+                    val place = if (machine != null) {
+                        stage("등록 차수를 정하는 중")
+                        RoundAssignment.place(dayRows(c, target.jsonColumn, machine, capturedAt), user, capturedAt, journalCapture)
+                    } else RoundAssignment.Place(null, null)
+                    val existing = place.id
+                    val stored = place.round?.let { RoundAssignment.withRound(json, it) } ?: json
+                    trace("request=$id round=${place.round} row=${existing ?: "new"} journal=${journalCapture != null}")
                     val savedId = if (existing != null) {
                         stage("기존 자료의 입력값을 갱신하는 중")
                         val updateSql = "UPDATE [dbo].[$TABLE] SET ${target.jsonColumn}=? WHERE REQUEST_ID=?"
-                        trace("request=$id UPDATE template=$updateSql request_id=$existing json_chars=${json.length} values=redacted")
+                        trace("request=$id UPDATE template=$updateSql request_id=$existing json_chars=${stored.length} values=redacted")
                         c.prepareStatement(updateSql).use { s ->
-                            s.queryTimeout = 20; s.setString(1, json); s.setLong(2, existing)
+                            s.queryTimeout = 20; s.setString(1, stored); s.setLong(2, existing)
                             val rows = s.executeUpdate()
                             trace("request=$id UPDATE rows=$rows")
                             check(rows == 1) { "입력값 갱신 건수를 확인하세요." }
@@ -123,7 +127,7 @@ internal object CaptureSaveRepository {
                         existing
                     } else {
                         stage("입력값을 저장하는 중")
-                        insert(c, target, id, deviceCode, round, user, capturedAt, json, trace)
+                        insert(c, target, id, deviceCode, place.round, user, capturedAt, stored, trace)
                     }
                     stage("저장 결과를 확정하는 중")
                     c.commit()
@@ -145,43 +149,29 @@ internal object CaptureSaveRepository {
         }
     }
 
-    /**
-     * 차수 for the next capture of [deviceCode] today into [column] (JSON1 사출/보압, JSON2 계량): the latest 차수 if its
-     * [column] is still empty, so both screens of one 차수 share a row; otherwise the latest plus one; 1 if none today.
-     */
-    fun nextRound(deviceCode: String, column: String): Int {
-        require(column == "JSON1" || column == "JSON2")
-        return DBHelper.openConnection().use { c ->
-            c.prepareStatement(
-                """
-                SELECT TOP 1 ROUND_NO, CASE WHEN $column IS NULL THEN 0 ELSE 1 END FROM [dbo].[$TABLE]
-                WHERE DEVICE_CODE=? AND ROUND_NO IS NOT NULL
-                  AND CAPTURED_AT>=CAST(CAST(GETDATE() AS date) AS datetime2) AND CAPTURED_AT<DATEADD(day,1,CAST(CAST(GETDATE() AS date) AS datetime2))
-                ORDER BY ROUND_NO DESC
-                """.trimIndent()
-            ).use { s ->
-                s.queryTimeout = 15; s.setString(1, deviceCode)
-                s.executeQuery().use { r ->
-                    if (!r.next()) 1 else r.getInt(1) + r.getInt(2)
-                }
-            }
-        }
-    }
-
-    /** The latest row with the same CAPTURED_AT date, 호기 and 차수, locked until commit; null if none. */
-    private fun sameDayRow(c: Connection, deviceCode: String, round: Int, capturedAt: String): Long? {
+    /** The rows of [deviceCode] on the capture's date and the day before, locked until commit so that two saves cannot take the same 차수. */
+    private fun dayRows(c: Connection, column: String, deviceCode: String, capturedAt: String): List<RoundAssignment.Row> {
         val day = capturedAt.take(10)
         return c.prepareStatement(
             """
-            SELECT TOP 1 REQUEST_ID FROM [dbo].[$TABLE] WITH (UPDLOCK,HOLDLOCK)
-            WHERE DEVICE_CODE=? AND ROUND_NO=?
-              AND CAPTURED_AT>=CONVERT(datetime2,?,126) AND CAPTURED_AT<DATEADD(day,1,CONVERT(datetime2,?,126))
-            ORDER BY REQUEST_ID DESC
+            SELECT REQUEST_ID,ROUND_NO,USER_ID,CONVERT(char(10),CAPTURED_AT,23) AS DAY,
+              CASE WHEN $column IS NULL THEN 0 ELSE 1 END AS FILLED,
+              JSON_VALUE(CASE WHEN ISJSON($column)=1 THEN $column END,'$.CAPTURED_AT') AS FILLED_AT
+            FROM [dbo].[$TABLE] WITH (UPDLOCK,HOLDLOCK)
+            WHERE DEVICE_CODE=?
+              AND CAPTURED_AT>=DATEADD(day,-1,CONVERT(datetime2,?,126)) AND CAPTURED_AT<DATEADD(day,1,CONVERT(datetime2,?,126))
             """.trimIndent()
         ).use { s ->
             s.queryTimeout = 15
-            s.setString(1, deviceCode); s.setInt(2, round); s.setString(3, day); s.setString(4, day)
-            s.executeQuery().use { r -> if (r.next()) r.getLong(1) else null }
+            s.setString(1, deviceCode); s.setString(2, day); s.setString(3, day)
+            s.executeQuery().use { r ->
+                buildList {
+                    while (r.next()) add(RoundAssignment.Row(
+                        r.getLong(1), (r.getObject(2) as? Number)?.toInt(), r.getString(3).orEmpty(), r.getString(4),
+                        r.getInt(5) == 1, r.getString(6)
+                    ))
+                }
+            }
         }
     }
 

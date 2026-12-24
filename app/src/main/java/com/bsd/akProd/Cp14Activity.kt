@@ -144,10 +144,8 @@ class Cp14Activity : AppCompatActivity() {
             )
         }
         body.addView(pageSelector); editing.add(pageSelector)
-        // 호기 comes with the 공정일지 form and 차수 from the server; the 호기 is asked for only when it is unknown.
-        machine = MachineNoPicker(this, 23500, if (pbMenu) "P" else "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state) {
-            Cp14Repository.targetOf(menu).jsonColumn
-        }
+        // 호기 comes with the 공정일지 form; it is asked for only when unknown. The 차수 is numbered by the save itself.
+        machine = MachineNoPicker(this, 23500, if (pbMenu) "P" else "C", intent.getStringExtra(CpvcJournalActivity.MACHINE_NO), state)
         if (machine.visible) {
             label("사출기 호기")
             body.addView(machine.spinner, LinearLayout.LayoutParams(-1, -2)); editing.add(machine.spinner)
@@ -168,7 +166,7 @@ class Cp14Activity : AppCompatActivity() {
         }
         // Photo buttons as on the 온도 screen: 촬영 and 사진 선택 side by side (up to 5 photos per capture).
         actionRow("촬영" to {
-            if (canEdit()) machine.whenReady {
+            if (canEdit() && machine.ensureChosen()) {
                 if (ContextCompat.checkSelfPermission(
                         this,
                         Manifest.permission.CAMERA
@@ -176,7 +174,7 @@ class Cp14Activity : AppCompatActivity() {
                 ) launchCamera()
                 else permission.launch(Manifest.permission.CAMERA)
             }
-        }, "사진 선택" to { if (canEdit()) machine.whenReady { gallery.launch("image/*") } })
+        }, "사진 선택" to { if (canEdit() && machine.ensureChosen()) gallery.launch("image/*") })
         photoSelector = Spinner(this)
         registrationLayout.addPhotoSelector(photoSelector)
         photoSelector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -643,9 +641,6 @@ class Cp14Activity : AppCompatActivity() {
         if (saved) {
             message("등록 완료된 건입니다. 새 건은 화면을 닫고 다시 여세요."); return
         }
-        if (machine.round == null) {
-            machine.whenReady { save() }; return
-        }
         val user = intent.getStringExtra("empNo").orEmpty()
         val keys = entryKeys()
         val values =
@@ -676,15 +671,16 @@ class Cp14Activity : AppCompatActivity() {
         }
         val sourcePreviews = photos.map { it.file }
         val payload =
-            JSONObject().put("HMI", Cp14Repository.hmiOf(menu)).put("MACHINE", machine.value).put("ROUND", machine.round)
+            JSONObject().put("HMI", Cp14Repository.hmiOf(menu)).put("MACHINE", machine.value)
                 .put("CAPTURED_AT", capturedAt).put("FIELDS", storedFields)
         if (sourcePreviews.any { CaptureOriginals.originalFor(it).isFile }) payload.put(CaptureOriginals.KEY, requestId)
         if (recordPage != Cp14TableReader.LEGACY) payload.put("SCREEN_TYPE", recordPage)
         val data = payload.toString()
         val draft = JSONObject().put("requestId", requestId).put("capturedAt", capturedAt)
             .put("values", JSONObject(values)).put("absent", JSONArray(absentKeys.toList()))
-            .put("photos", photosJson()).put("page", recordPage).put("machineNo", machine.value).put("roundNo", machine.round)
+            .put("photos", photosJson()).put("page", recordPage).put("machineNo", machine.value)
         val savedRequestId = requestId
+        val journalCapture = intent.getStringExtra(CpvcJournalActivity.JOURNAL_CAPTURE)
         val savedCapturedAt = capturedAt
         val draftText = draft.toString()
         val pendingPrefs = getSharedPreferences("cp14_pending", MODE_PRIVATE)
@@ -711,7 +707,8 @@ class Cp14Activity : AppCompatActivity() {
                         savedRequestId,
                         user,
                         savedCapturedAt,
-                        data
+                        data,
+                        journalCapture
                     ) { task.phase.set(it) }.toString())
                 }
                 work = task
