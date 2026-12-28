@@ -15,15 +15,22 @@ internal object JournalItemCatalog {
      * 제품코드 (품번) of a journal's 품목 ("분류 / 품목" or just "품목") and 규격, from cpvc-item-specs.tsv alone
      * (no DB), for journals written before the code was kept. Blank when the pair is not in the catalog.
      */
-    fun codeFor(assets: AssetManager, item: String, spec: String): String {
+    fun codeFor(assets: AssetManager, item: String, spec: String): String = column(assets, item, spec, 6)
+
+    /** 캐비티수 of a journal's 품목 and 규격 from the same file; blank when the pair is not in it. */
+    fun cavityFor(assets: AssetManager, item: String, spec: String): String = column(assets, item, spec, 2)
+
+    private fun column(assets: AssetManager, item: String, spec: String, index: Int): String =
+        if (item.isBlank() || spec.isBlank()) "" else runCatching {
+            assets.open("cpvc-item-specs.tsv").bufferedReader(Charsets.UTF_8).useLines { column(it, item, spec, index) }
+        }.getOrDefault("")
+
+    /** Column [index] of the first of [rows] for [item] ("분류 / 품목" or just "품목") and [spec]; blank without one. */
+    fun column(rows: Sequence<String>, item: String, spec: String, index: Int): String {
         val detail = item.substringAfter(" / ").trim()
-        return runCatching {
-            assets.open("cpvc-item-specs.tsv").bufferedReader(Charsets.UTF_8).useLines { rows ->
-                rows.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }
-                    .firstOrNull { it.size >= 7 && it[0].trim() == detail && it[1].trim() == spec.trim() }
-                    ?.get(6)?.trim()
-            }
-        }.getOrNull().orEmpty()
+        return rows.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }
+            .firstOrNull { it.size > index && it[0].trim() == detail && it[1].trim() == spec.trim() }
+            ?.get(index)?.trim().orEmpty()
     }
 
     fun load(assets: AssetManager): List<Item> {

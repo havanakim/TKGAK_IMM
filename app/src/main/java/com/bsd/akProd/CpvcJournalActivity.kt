@@ -1608,12 +1608,16 @@ class CpvcJournalActivity : AppCompatActivity() {
             isEnabled = id != null || manual
             setOnClickListener { pickWorkDate(edits.getValue("date")) }
         }, LinearLayout.LayoutParams(0, -2, 0.35f))
-        sheet.text(first, "작성시간 (24h)", 2).required()
-        val timeCell = sheet.cell(first, 2)
+        sheet.text(first, "작성시간 (24h)").required().cellWeight(1.5f)
+        val timeCell = sheet.cell(first).apply { cellWeight(1.1f) }
         input(timeCell, "time", "작성시간 (24h)", caption = false)
         edits.getValue("time").textSize = 14f
-        sheet.text(first, "등록분류", 2).required()
-        pick(sheet.cell(first, 2), "registrationType", "등록분류", listOf("양산품", "초도품", "4M"))
+        sheet.text(first, "등록분류").required()
+        val typeCell = sheet.cell(first).apply { cellWeight(1.4f) }
+        pick(typeCell, "registrationType", "등록분류", listOf("양산품", "초도품", "4M"))
+        // 제품코드 (품번) comes with the 품목 chosen from the catalog; it is not typed.
+        sheet.text(first, "제품코드")
+        input(sheet.cell(first, 2), PRODUCT_CODE, "제품코드", caption = false)
 
         val second = sheet.subRow(basicRows)
         sheet.text(second, "호기").required()
@@ -1630,10 +1634,6 @@ class CpvcJournalActivity : AppCompatActivity() {
         itemCell.addView(itemLine, LinearLayout.LayoutParams(-1, -2))
         sheet.text(second, "규격").required()
         input(sheet.cell(second, 2), "spec", "규격", caption = false)
-        // 제품코드 (품번) comes with the 품목 chosen from the catalog; it is not typed.
-        sheet.text(second, "제품코드")
-        val codeCell = sheet.cell(second).apply { cellWeight(1.5f) }
-        input(codeCell, PRODUCT_CODE, "제품코드", caption = false)
         edits.getValue(PRODUCT_CODE).apply {
             textSize = 12f
             isFocusable = false
@@ -1645,8 +1645,18 @@ class CpvcJournalActivity : AppCompatActivity() {
                 if (item.isNotBlank() && spec.isNotBlank()) setText(JournalItemCatalog.codeFor(assets, item, spec))
             }
         }
-        sheet.text(second, "캐비티수")
-        val cavityCell = sheet.cell(second).apply { cellWeight(0.5f) }
+        // The catalog's 캐비티수 shows in the title, "캐비티수:(4)"; the input is only what the operator types.
+        val cavityTitle = sheet.text(second, "캐비티수").apply { cellWeight(1.7f) }
+        var standardCavity = ""
+        fun showStandardCavity(value: String) {
+            standardCavity = value
+            cavityTitle.text = if (value.isBlank()) "캐비티수" else "캐비티수:($value)"
+        }
+        showStandardCavity(original.optString(STANDARD_CAVITY).ifBlank {
+            JournalItemCatalog.cavityFor(assets, original.optString("item"), original.optString("spec"))
+        })
+        fields[STANDARD_CAVITY] = { standardCavity }
+        val cavityCell = sheet.cell(second).apply { cellWeight(2.3f) }
         input(cavityCell, "cavity", "캐비티수", InputType.TYPE_CLASS_NUMBER, caption = false)
         // The capture round is submitted with the journal but does not occupy a column in the printed form.
         fields["round"] = { original.optString("round") }
@@ -1712,7 +1722,8 @@ class CpvcJournalActivity : AppCompatActivity() {
                         edits.getValue("item").setText("$category / $detail")
                         edits.getValue("spec").setText(spec)
                         edits.getValue(PRODUCT_CODE).setText(item.code)
-                        edits.getValue("cavity").setText(item.cavity)
+                        showStandardCavity(item.cavity)
+                        edits.getValue("cavity").setText("")
                         edits.getValue("standardCt")
                             .setText(item.standardCt?.takeIf { it.signum() > 0 }
                                 ?.setScale(2, RoundingMode.HALF_UP)?.toPlainString().orEmpty())
@@ -2417,6 +2428,8 @@ class CpvcJournalActivity : AppCompatActivity() {
         private const val meteringImageKey = "METERING_ORIGINAL_IMAGE_ID"
         /** 제품코드 (품번) of the 품목 chosen from the catalog. */
         private const val PRODUCT_CODE = "productCode"
+        /** 캐비티수 of the 품목 in the catalog, shown in the title of the 캐비티수 input; "cavity" is the typed one. */
+        private const val STANDARD_CAVITY = "standardCavity"
         /** 사출기 with a color HMI screen; every other CP 사출기 has a mono one. */
         private val colorHmiMachines = setOf("CPS01", "CPS02", "CPS03", "CPS04", "CPS05", "CPS06", "CPS16")
         private const val temperatureImageKey = "TEMPERATURE_ORIGINAL_IMAGE_ID"
