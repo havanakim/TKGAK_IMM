@@ -825,13 +825,11 @@ class CpvcJournalActivity : AppCompatActivity() {
         val sheet = JournalEntrySheet(this, host)
         printable = sheet.view
         val measurements = journalMeasurements(form.optJSONObject("measurements"))
-        val labels = form.optJSONObject("labels") ?: JSONObject()
         fun value(key: String) = form.optString(key).ifBlank { measurements.optString(key) }
         fun show(row: LinearLayout, text: String, span: Int = 1, fill: Int = Color.WHITE) =
             sheet.text(row, text.ifBlank { "—" }, span, fill, bold = text.isNotBlank())
 
         val previous = linkedMapOf<String, TextView>()
-        val placed = mutableSetOf<String>()
 
         val basic = sheet.row()
         sheet.text(basic, "기본정보")
@@ -882,7 +880,6 @@ class CpvcJournalActivity : AppCompatActivity() {
                 previous[key] =
                     sheet.text(prior, "—", fill = JournalEntrySheet.PREVIOUS, bold = false)
                 show(actual, value(key))
-                placed += key
             }
             val remaining = 15 - columns.size
             if (remaining > 0) {
@@ -911,14 +908,12 @@ class CpvcJournalActivity : AppCompatActivity() {
             previous[key] =
                 sheet.text(timePrior, "—", fill = JournalEntrySheet.PREVIOUS, bold = false)
             show(timeActual, value(key))
-            placed += key
         }
         val extraRows = sheet.group(timeRow, 10)
         val extraTop = sheet.subRow(extraRows)
         for ((key, title) in extraTopColumns) {
             sheet.text(extraTop, title)
             show(extraTop, value(key))
-            placed += key
         }
         sheet.text(extraTop, "개당 C/T (실측)")
         show(
@@ -930,16 +925,9 @@ class CpvcJournalActivity : AppCompatActivity() {
         for ((key, title) in extraBottomColumns) {
             sheet.text(extraBottom, title)
             show(extraBottom, value(key))
-            placed += key
         }
         sheet.text(extraBottom, "개당 C/T (표준)")
         show(extraBottom, form.optString("standardCt"))
-
-        val others = measurements.keys().asSequence().filter {
-                it !in placed && it != "PRODUCT_WEIGHT" && measurements.optString(it).isNotBlank()
-            }.toList()
-        for (keys in others.chunked(15)) valueRows(
-            "기타 측정값", keys.associateWith { labels.optString(it, it) })
 
         val bottom = sheet.row()
         sheet.text(bottom, "중량 (g)")
@@ -1778,7 +1766,6 @@ class CpvcJournalActivity : AppCompatActivity() {
             minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(0, -2, .65f).apply { marginEnd = 0; marginStart = dp(6) }
         }
-        val labels = original.optJSONObject("labels") ?: JSONObject()
         // Source photo and extracted-value buttons share one compact row under the form.
         var bottomRow: LinearLayout? = null
         fun smallButton(title: String, click: () -> Unit) {
@@ -1900,12 +1887,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         sheet.text(extraBottom, "개당 C/T (표준)")
         input(sheet.cell(extraBottom), "standardCt", "개당 C/T (표준)", number, caption = false)
 
-        val remaining =
+        // HMI values without a cell on the form (HP2, RP1 …) are saved with the journal but not shown.
+        val hiddenMeasurements =
             measurements.keys().asSequence().filter { it !in placed && it != "PRODUCT_WEIGHT" }
                 .toList()
-        for (keys in remaining.chunked(15)) {
-            block("기타 측정값", keys.associateWith { labels.optString(it, it) })
-        }
 
         val bottom = sheet.row()
         sheet.text(bottom, "중량 (g)")
@@ -2041,6 +2026,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 "writerName", intent.getStringExtra("empName").orEmpty()
             )
             put("measurements", JSONObject().apply {
+                hiddenMeasurements.forEach { put(it, measurements.optString(it).trim()) }
                 measurementInputs.forEach { (key, view) -> put(key, view.text.toString().trim()) }
                 put("MATERIAL", material)
             })
