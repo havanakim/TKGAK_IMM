@@ -54,6 +54,14 @@ internal class CaptureRegistrationLayout(activity: AppCompatActivity, private va
         availableWidthPx = if (split) (widthDp * density / 2).toInt() else form.resources.displayMetrics.widthPixels,
         heading = heading).also { grids.add(it) }
 
+    /** A table with [stages] as columns and [rows] as lines ([StageTable]); [slots] keeps the widths of another one. */
+    fun stageTable(stages: Map<String, String>, rows: Map<String, String>, slots: Int? = null) = StageTable(
+        form.context, form, stages, rows,
+        slots ?: StageTable.slotsFor(
+            (if (split) widthDp / 2 else widthDp) - (40 / density).toInt(), stages.size
+        )
+    )
+
     /** Item titles only where they change from the visible group above ([FieldGrid.showTitlesWhereTheyChange]). */
     fun compactTitles() = FieldGrid.showTitlesWhereTheyChange(grids)
 
