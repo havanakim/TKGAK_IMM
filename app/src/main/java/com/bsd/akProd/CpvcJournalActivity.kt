@@ -632,6 +632,7 @@ class CpvcJournalActivity : AppCompatActivity() {
                 val head = sheet.row()
                 for ((title, span) in listOf(
                     "생산일자" to 2,
+                    "측정일자" to 2,
                     "측정시간" to 1,
                     "호기" to 1,
                     "근무조" to 1,
@@ -645,13 +646,15 @@ class CpvcJournalActivity : AppCompatActivity() {
                     "삭제" to 1
                 )) sheet.text(head, title, span)
                 if (rows.isEmpty()) {
-                    sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 17, Color.WHITE, false)
+                    sheet.text(sheet.row(), "조회된 공정일지가 없습니다.", 19, Color.WHITE, false)
                 }
                 for (entry in rows) {
                     val form = entry.form
                     val fill =
                         if (selected != null && sameJournal(entry, selected)) JournalEntrySheet.MANUAL else Color.WHITE
                     val row = sheet.row()
+                    // 생산일자 is the day the list is searched by; a journal before 08:00 belongs to the day before.
+                    sheet.text(row, productionDate(form), 2, fill, false)
                     sheet.text(row, form.optString("date"), 2, fill, false)
                     sheet.text(row, form.optString("time"), 1, fill, false)
                     sheet.text(row, form.optString("machine"), 1, fill, false)
@@ -738,11 +741,11 @@ class CpvcJournalActivity : AppCompatActivity() {
         return rows.sortedWith(listOrder) to true
     }
 
-    /** 조회 목록 순서: 호기, 생산일자(측정일), 측정시간 오름차순. 시간이 없는 일지는 그 날짜의 맨 뒤. */
+    /** 조회 목록 순서: 측정일자, 측정시간, 호기 오름차순. 시간이 없는 일지는 그 날짜의 맨 뒤. */
     private val listOrder = compareBy<InjectionJournalStore.Entry>(
-        { it.form.optString("machine").trim() },
         { it.form.optString("date") },
-        { it.form.optString("time").trim().ifEmpty { "99:99" }.padStart(5, '0') }
+        { it.form.optString("time").trim().ifEmpty { "99:99" }.padStart(5, '0') },
+        { it.form.optString("machine").trim() }
     )
 
     private fun productionDate(form: JSONObject) =
