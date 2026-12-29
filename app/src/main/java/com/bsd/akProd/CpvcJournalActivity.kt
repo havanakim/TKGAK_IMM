@@ -741,12 +741,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         return rows.sortedWith(listOrder) to true
     }
 
-    /** 조회 목록 순서: 측정일자, 측정시간, 호기 오름차순. 시간이 없는 일지는 그 날짜의 맨 뒤. */
-    private val listOrder = compareBy<InjectionJournalStore.Entry>(
-        { it.form.optString("date") },
-        { it.form.optString("time").trim().ifEmpty { "99:99" }.padStart(5, '0') },
-        { it.form.optString("machine").trim() }
-    )
+    /** 조회 목록 순서: 측정일자, 측정시간 내림차순(최신이 맨 위), 같으면 호기 오름차순. 시간이 없는 일지는 그 날짜의 맨 뒤. */
+    private val listOrder = compareByDescending<InjectionJournalStore.Entry> { it.form.optString("date") }
+        .thenByDescending { it.form.optString("time").trim().let { time -> if (time.isEmpty()) "" else time.padStart(5, '0') } }
+        .thenBy { it.form.optString("machine").trim() }
 
     private fun productionDate(form: JSONObject) =
         ProductionDay.of(form.optString("date"), form.optString("time"))
