@@ -5,7 +5,10 @@ import org.junit.Test
 
 class StageTableTest {
     @Test
-    fun allStagesOnOneLineOnTheTablet() = assertEquals(7, StageTable.slotsFor(1280 / 2 - 26, 7))
+    fun allStagesOnOneLineOnTheTablet() {
+        assertEquals(7, StageTable.slotsFor(1280 / 2 - 26, 7))
+        assertEquals(8, StageTable.slotsFor(1280 / 2 - 26, 8))
+    }
 
     @Test
     fun narrowScreensContinueInAnotherBlock() {

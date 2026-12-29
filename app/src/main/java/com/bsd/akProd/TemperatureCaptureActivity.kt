@@ -112,40 +112,23 @@ class TemperatureCaptureActivity : AppCompatActivity() {
             contentDescription = "온도 화면 사진"
             layout.addPreview(this)
         }
-        val grid = LinearLayout(this).apply {
-            setPadding(0, dp(12), 0, dp(4))
-            panel.addView(this, LinearLayout.LayoutParams(-1, -2))
-        }
-        fun field(row: LinearLayout, key: String?, title: String) {
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                row.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
-            }
-            if (key == null) return
-            cell.addView(TextView(this).apply {
-                text = title
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTypeface(typeface, Typeface.BOLD)
-            })
+        // Laid out like the HMI: the heaters and the oil across the top, 현재온도 and 설정온도 down the side.
+        // 현재온도 → the journal's 실측값 row (this shift's journal); 설정온도 → its s.p row.
+        val table = layout.stageTable(labels, mapOf(CURRENT to "현재온도 (실측값)", SET to "설정온도 (s.p)"), labels.size)
+        fun field(key: String, column: String, row: String) {
             inputs[key] = EditText(this).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 gravity = Gravity.CENTER
                 textSize = 16f
                 hint = "—"
-                cell.addView(this, LinearLayout.LayoutParams(-1, -2))
+                contentDescription = title(key)
+                InputBox.style(this)
+                table.cells.getValue("${column}_$row").addView(this, LinearLayout.LayoutParams(-1, -2, 1f))
             }
         }
-        // 현재 온도 → the journal's 실측값 row (this shift's journal); 설정온도 (colored screen) → its s.p row.
-        panel.addView(TextView(this).apply { text = "현재 온도 → 일지 실측값"; textSize = 13f; setPadding(0, dp(12), 0, 0) },
-            panel.indexOfChild(grid))
-        for ((key, title) in labels) field(grid, key, title)
-        run {
-            panel.addView(TextView(this).apply { text = "설정온도 → 일지 s.p 행"; textSize = 13f; setPadding(0, dp(8), 0, 0) })
-            val setGrid = LinearLayout(this).apply { panel.addView(this, LinearLayout.LayoutParams(-1, -2)) }
-            for (key in TemperatureReader.keys) field(setGrid, ColorTemperatureReader.SET_POINT + key, labels.getValue(key))
-            field(setGrid, null, "")
-        }
+        for (key in labels.keys) field(key, key, CURRENT)
+        // The oil's 설정온도 has no place on the journal, so its cell stays empty.
+        for (key in TemperatureReader.keys) field(ColorTemperatureReader.SET_POINT + key, key, SET)
         val actions = LinearLayout(this).apply {
             setPadding(0, dp(12), 0, 0)
             panel.addView(this)
@@ -287,6 +270,8 @@ class TemperatureCaptureActivity : AppCompatActivity() {
         const val PHOTO_ID = "temperaturePhotoId"
         const val COLOR = "color"
         const val MONO = "mono"
+        private const val CURRENT = "PV"
+        private const val SET = "SP"
         private val HMI_INK = Color.rgb(0xE6, 0x51, 0x00)
         private val labels = linkedMapOf("NH" to "노즐(NH)", "H4" to "H4", "H3" to "H3", "H2" to "H2", "H1" to "H1",
             TemperatureReader.OIL to "유온온도")

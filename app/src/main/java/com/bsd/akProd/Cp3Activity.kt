@@ -137,23 +137,19 @@ open class Cp3Activity : AppCompatActivity() {
         // The photo only shows where values were read; no area is dragged on it.
         preview.isEnabled = false
         status = label("사진을 추가하세요. 사진에서 비어 있는 칸과 숫자 0을 구분합니다.")
-        // 계량·흘림방지 is laid out like the HMI itself: the stages across the top, 압력·속도·위치·배압 down the side,
-        // then 냉각시간 in the same column widths.
-        val table = if (recordPage == Cp3TableReader.METERING) registrationLayout.stageTable(
-            Cp3TableReader.meteringStages.associateWith(Cp3TableReader::stageName), Cp3TableReader.meteringRows
-        ) else null
-        val coolTable = table?.let {
-            registrationLayout.stageTable(
-                mapOf(Cp3TableReader.COOL to Cp3TableReader.stageName(Cp3TableReader.COOL)),
-                mapOf("TIME" to activeLabels().getValue(Cp3TableReader.COOL_TIME).substringAfter(" · ")), it.slots
-            )
-        }
-        val tableCells = table?.cells.orEmpty() + coolTable?.cells.orEmpty()
+        // Laid out like the HMI itself: the stages (보압 3 … 사출 1, or 흘림방지1 … 흘림방지2) across the top, 압력·속도 …
+        // down the side; on the 계량 page 냉각시간 follows in the same column widths.
+        val table = registrationLayout.stageTable(
+            Cp3TableReader.stagesFor(recordPage).associateWith(Cp3TableReader::stageName), Cp3TableReader.rowsFor(recordPage)
+        )
+        val tableCells = table.cells + if (recordPage != Cp3TableReader.METERING) emptyMap() else registrationLayout.stageTable(
+            mapOf(Cp3TableReader.COOL to Cp3TableReader.stageName(Cp3TableReader.COOL)),
+            mapOf("TIME" to activeLabels().getValue(Cp3TableReader.COOL_TIME).substringAfter(" · ")), table.slots
+        ).cells
         Cp3TableReader.groupsFor(recordPage).forEach { stage ->
-            val grid = if (table == null) registrationLayout.fieldGrid(Cp3TableReader.stageName(stage)) else null
             activeLabels().filterKeys { it.startsWith(stage + "_") }
                 .forEach { (key, title) ->
-                    val cell = grid?.cell(title.substringAfter(" · ")) ?: tableCells.getValue(key)
+                    val cell = tableCells.getValue(key)
                     val input = EditText(this).apply {
                         id = 21000 + fields.size; isSingleLine = true
                         inputType =
@@ -162,8 +158,8 @@ open class Cp3Activity : AppCompatActivity() {
                         contentDescription = title
                     }
                     InputBox.style(input)
-                    fields[key] = input; cell.addView(input, LinearLayout.LayoutParams(-1, -2))
-                    if(key in disabledFields()) { input.isEnabled=false; input.hint="해당없음"; if (table != null) input.textSize = 11f }
+                    fields[key] = input; cell.addView(input, LinearLayout.LayoutParams(-1, -2, 1f))
+                    if(key in disabledFields()) { input.isEnabled=false; input.hint="해당없음"; input.textSize=11f }
                     else editing.add(input)
                     input.addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(
@@ -200,10 +196,8 @@ open class Cp3Activity : AppCompatActivity() {
                     }
                 }
         }
-        // Stages with the same items share one title line.
-        registrationLayout.compactTitles()
         // The keyboard's 다음 goes to the next cell beside it, in screen order.
-        FieldGrid.chainNext(if (table == null) fields.values.toList() else tableCells.keys.map(fields::getValue))
+        FieldGrid.chainNext(tableCells.keys.map(fields::getValue))
         // Bottom buttons side by side: 일지에 반영 on the left, 닫기 on the right. A new capture starts by closing
         // this screen and opening it again.
         actionRow("일지에 반영" to { save() }, "닫기" to { finish() })

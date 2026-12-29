@@ -41,11 +41,12 @@ internal class StageTable(
                 block.forEach { title(head, it.value, 1f, Gravity.CENTER_HORIZONTAL) }
                 for ((row, name) in rows) {
                     val line = line()
-                    title(line, name, SIDE, Gravity.START)
+                    // The unit on its own line: "압력" over "(kgf/cm²)".
+                    title(line, name.replace(" (", "\n("), SIDE, Gravity.START)
                     for (stage in block) put("${stage.key}_$row", LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(pad, 0, pad, pad)
-                        line.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+                        line.addView(this, LinearLayout.LayoutParams(0, -1, 1f))
                     })
                 }
             }

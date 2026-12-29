@@ -252,10 +252,11 @@ class Cp14Activity : AppCompatActivity() {
                 groupViews["$page|$title"] = (firstChild until body.childCount).map { body.getChildAt(it) }
             }
         }
-        else (Cp14TableReader.stages + Cp14TableReader.miraconStages).forEach { stage ->
+        // As on the HMI, S0 ends the position line: IF5 <== … <== IF1 <== S0.
+        else (Cp14TableReader.stages - "S0" + Cp14TableReader.miraconStages).forEach { stage ->
             val firstChild = body.childCount
             val grid = registrationLayout.fieldGrid(Cp14TableReader.stageName(stage))
-            Cp14TableReader.labels.filterKeys { Cp14TableReader.prefix(it) == stage }
+            Cp14TableReader.labels.filterKeys { Cp14TableReader.prefix(it) == stage || stage == "IF" && it == "S0" }
                 .forEach { (key, title) -> addField(grid, key, title) }
             groupViews[stage] = (firstChild until body.childCount).map { body.getChildAt(it) }
         }

@@ -1634,7 +1634,7 @@ class CpvcJournalActivity : AppCompatActivity() {
             }
         }
         // The catalog's 캐비티수 shows in the title, "캐비티수:(4)"; the input is only what the operator types.
-        val cavityTitle = sheet.text(second, "캐비티수").apply { cellWeight(1.7f) }
+        val cavityTitle = sheet.text(second, "캐비티수").required().apply { cellWeight(1.7f) }
         var standardCavity = ""
         fun showStandardCavity(value: String) {
             standardCavity = value
@@ -2119,8 +2119,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             if (id == null) need("MATERIAL", material.isNotBlank())
             need(
                 "cavity",
-                text("cavity").let { it.isEmpty() || (it.toIntOrNull() ?: 0) > 0 },
-                "(양의 정수)"
+                (text("cavity").toIntOrNull() ?: 0) > 0,
+                if (text("cavity").isBlank()) "" else "(양의 정수)"
             )
             for (key in listOf(
                 "cycle", "standardCt", "shot", "product", "standardWeight", "insertUnitWeight"
