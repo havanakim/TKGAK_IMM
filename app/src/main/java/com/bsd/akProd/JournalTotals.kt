@@ -22,8 +22,11 @@ internal class JournalTotals(private val amount: (String) -> BigDecimal?) {
     val change = if (difference != null && standard != null && standard > BigDecimal.ZERO) {
         (difference * BigDecimal(100)).divide(standard, 2, RoundingMode.HALF_UP)
     } else null
+    /** 개당 C/T (실측): (C/T + 직교체류시간) ÷ 캐비티수. A blank C/T is taken as 사출 + 냉각 when both are there. */
     val ct: BigDecimal? = run {
-        val cycle = positive("cycle")
+        val inject = positive("CT_INJECT")
+        val cool = positive("CT_COOL")
+        val cycle = positive("cycle") ?: if (inject != null && cool != null) inject + cool else null
         if (cycle == null || cavity == null) null
         else (cycle + (positive("ROBOT_DWELL") ?: BigDecimal.ZERO)).divide(cavity, 2, RoundingMode.HALF_UP)
     }
