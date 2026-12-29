@@ -229,8 +229,10 @@ class CpvcJournalActivity : AppCompatActivity() {
         }
         measurements.optString("CT_COOL").takeIf { it.isNotBlank() }
             ?.let { measurements.put("CT_COOL", oneDecimal(it)) }
-        // 흘림방지 위치: 흘림방지2 위치 − 계량5 위치 (S5), both from the 계량·흘림방지(c) screen.
-        suckBackPosition(measurements)?.let {
+        // 흘림방지 위치 is the value read from the 계량·흘림방지 screen, not a calculation.
+        suckBackPosition(
+            measurements.optString("SUCKBACK_2_POSITION"), measurements.optString(Cp14TableReader.SUCK_BACK)
+        )?.let {
             measurements.put(SUCK_BACK_POSITION, it)
             labels.put(SUCK_BACK_POSITION, "흘림방지 위치 (mm)")
             sourceFields[1].put(SUCK_BACK_POSITION)
@@ -2389,7 +2391,7 @@ class CpvcJournalActivity : AppCompatActivity() {
         private const val PREVIOUS_VALUES = "previousValues"
 
         /**
-         * 흘림방지 위치 (mm). Colored 계량·흘림방지 screen: 흘림방지2 위치 − 계량5 위치. Mono 계량·배압 및 흘림방지 screen:
+         * 흘림방지 위치 (mm). Colored 계량·흘림방지 screen: 흘림방지2 위치 as shown. Mono 계량·배압 및 흘림방지 screen:
          * 흘림 방지 설정 "2 : 계량 이후" as shown ([Cp14TableReader.SUCK_BACK]).
          */
         internal const val SUCK_BACK_POSITION = "SUCKBACK_POS"
@@ -2399,14 +2401,8 @@ class CpvcJournalActivity : AppCompatActivity() {
             value.toBigDecimalOrNull()?.setScale(1, java.math.RoundingMode.HALF_UP)?.toPlainString()
                 ?: value
 
-        internal fun suckBackPosition(measurements: JSONObject): String? {
-            val meter = measurements.optString("S5").toBigDecimalOrNull()
-            measurements.optString("SUCKBACK_2_POSITION").toBigDecimalOrNull()?.let { suckBack ->
-                if (meter != null) return oneDecimal(suckBack.subtract(meter).toPlainString())
-            }
-            return measurements.optString(Cp14TableReader.SUCK_BACK)
-                .takeIf { it.toBigDecimalOrNull() != null }?.let(::oneDecimal)
-        }
+        internal fun suckBackPosition(color: String, mono: String): String? =
+            listOf(color, mono).firstOrNull { it.toBigDecimalOrNull() != null }?.let(::oneDecimal)
 
         private fun shiftLabel(value: String) =
             if (value in listOf("A", "B", "C", "D", "1", "2", "3")) "${value}조" else value

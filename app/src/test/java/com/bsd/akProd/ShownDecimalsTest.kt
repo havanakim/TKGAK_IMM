@@ -36,4 +36,13 @@ class UnusedHoldTest {
         listOf("0", "8", "9", "9.0", "8.8", "0.4").forEach { org.junit.Assert.assertTrue(it, Cp3TableReader.zeroLikeHold(it)) }
         listOf("100", "25", "5", "30", "12").forEach { org.junit.Assert.assertFalse(it, Cp3TableReader.zeroLikeHold(it)) }
     }
+
+    /** 흘림방지 위치 on the 공정일지 is the 흘림방지2 위치 (color) or "2 : 계량 이후" (mono) as read. */
+    @Test
+    fun suckBackPositionIsTheReadValue() {
+        assertEquals("175.5", CpvcJournalActivity.suckBackPosition("175.5", ""))
+        assertEquals("146.0", CpvcJournalActivity.suckBackPosition("146", ""))
+        assertEquals("1.0", CpvcJournalActivity.suckBackPosition("", "1"))
+        assertEquals(null, CpvcJournalActivity.suckBackPosition("", ""))
+    }
 }
